@@ -176,6 +176,8 @@ function senales(v){
   if (v.comentario_editado_en) s.push(["i","Comentario corregido"]);
   if (v.fuera_plazo && v.estado_anul !== "anulada") s.push(["r", `Fuera de plazo (tenía hasta el ${fISO(v.plazo_hasta)})`]);
   if (v.estado_anul === "pendiente") s.push(["r","Pide anulación"]);
+  // 01/12: control de evidencia. Una falta (viaje imposible, lejos de un punto confiable, mismo punto, reloj adelantado) saca la visita de la validación en bloque; no la bloquea.
+  if (S.modo !== "eje" && v.estado_anul !== "anulada" && evidencia(v).falta) s.push(["r", "Posible falta de evidencia"]);
   if ((v.comentario || "").trim().length < REGLA.comentarioMin) s.push(["","Comentario corto"]);
   const lag = (D(v.recibido_en) - D(v.visitado_en))/60000; if (lag > REGLA.retrasoMin) s.push(["", `Llegó ${Math.round(lag)} min después`]);
   return s;
@@ -614,7 +616,7 @@ function vistaValidacion(){
           <td title="${esc(e.nombre)}"><span class="ej">${AVATAR(e)}<span class="ej-n">${esc(nombreCorto(e.nombre))}</span></span></td>
           <td class="com"><b title="${esc(v.comercio)}">${esc(v.comercio)}</b><small>${esc(idTxt(v.customer_id))} · ${esc(v.distrito || "sin distrito")}</small></td>
           <td class="res">${resumenRes(v)}</td>
-          <td class="sn">${sn.length ? `<div class="sn-l" style="margin-top:0">${sn.map(([k,t]) => `<span class="senal ${k}">${esc(t)}</span>`).join("")}</div>` : `<span class="muted" style="font-size:12px">—</span>`}</td>
+          <td class="sn">${!eje && v.lat != null && evidencia(v).nivel === "debil" ? eviPill(v) : ""}${sn.length ? `<div class="sn-l" style="margin-top:0">${sn.map(([k,t]) => `<span class="senal ${k}">${esc(t)}</span>`).join("")}</div>` : `<span class="muted" style="font-size:12px">—</span>`}</td>
           ${S.filtro === "todos" ? `<td>${pill(v)}</td>` : ""}
         </tr>`; }).join("")}
       </tbody></table>${lista.length > 400 ? `<div class="ver-mas">Se muestran 400 de ${lista.length}. Afina el filtro.</div>` : ""}` : `<div class="vacio">No hay visitas con ese filtro.${S.filtro === "pend" ? " La cola está al día." : ""}</div>`}
@@ -731,7 +733,7 @@ function ficha(v){
       <div><h3>Feedback de la visita</h3>${fichaFeedback(v)}</div>
       <div><h3>Ubicación · ${sn.length ? `${sn.length} señal${sn.length>1?"es":""}` : "sin señales"}</h3>
         ${sn.length ? `<div style="margin-bottom:8px">${sn.map(([k2,t]) => `<span class="senal ${k2}">${esc(t)}</span>`).join("")}</div>` : ""}
-        ${mapa(v)}</div>
+        ${mapa(v)}${S.modo !== "eje" ? fichaEvidencia(v) : ""}</div>
       ${prev.length ? `<div><h3>Otras visitas a este comercio en el periodo</h3><div class="hist">${prev.map(p => `<div><span class="num">${ddhh(p.visitado_en)} · ${esc(nombreCorto(ejDe(p.correo).nombre))}</span><span>${esc(comoFue(p)[0])} · ${esc(comoFue(p)[1])}</span>${pill(p)}</div>`).join("")}</div></div>` : ""}
       <div><h3>Bitácora</h3>${lineaTiempo(v)}</div>
     </div>
@@ -830,6 +832,90 @@ function alertasDomicilio(){
     if (!mejor[v.id] || m < mejor[v.id].m) mejor[v.id] = { v, d, m, nivel, pd, mc }; }));
   const ord = { alta:0, media:1 }, out = Object.values(mejor).sort((a, b) => ord[a.nivel] - ord[b.nivel] || D(b.v.visitado_en) - D(a.v.visitado_en));
   out.descartadas = descartadas; return out;
+}
+/* -------------------------------------------------------------------------
+   Control de evidencia (01/12, pedido de Jose: «algo como lo que hace Pokémon GO»).
+   Del juego se toma: el chequeo de viaje entre dos registros seguidos (tabla de enfriamiento: cuánto tiempo hace falta para recorrer esa distancia),
+   la «señal GPS débil» y las faltas acumuladas por jugador. A diferencia del juego, aquí NADA bloquea, descuenta ni descarta una visita
+   (regla n.º 1): solo se avisa a Jose, que decide. El ejecutivo no ve este control.
+   ------------------------------------------------------------------------- */
+const EVI = { velMax:60, velAlta:35, minViaje:1000, precDebil:60, precBuena:30, repMin:10, repPct:40 };
+const EVI_NIVEL = { fuerte:["Fuerte", "e-f"], normal:["Normal", "e-n"], debil:["Débil", "e-d"], sin:["Sin referencia", "e-s"] };
+const PUNTO_CONFIABLE = ["numero", "calle", "comercio"];
+// Tabla de enfriamiento: minutos mínimos para recorrer d metros en Lima a EVI.velMax km/h (en auto por una vía rápida).
+const minNecesarios = m => Math.ceil(m / 1000 / EVI.velMax * 60);
+function cacheAct(k, fn){ S._evi ||= {}; const c = S._evi[k]; if (c && c.act === S.act) return c.val; const val = fn(); S._evi[k] = { act:S.act, val }; return val; }
+// Visita anterior con GPS del mismo ejecutivo y el mismo día: distancia (descontando la precisión de ambos GPS), minutos y velocidad.
+const viajes = () => cacheAct("viajes", () => {
+  const out = {}, porDia = {};
+  S.act.filter(v => v.estado_anul !== "anulada" && v.lat != null).sort((a, b) => D(a.visitado_en) - D(b.visitado_en))
+    .forEach(v => { (porDia[v.correo + "|" + iso(v.visitado_en)] ||= []).push(v); });
+  Object.values(porDia).forEach(l => l.forEach((v, i) => { if (!i) return; const a = l[i - 1];
+    const m = Math.max(0, Math.round(hav(a.lat, a.lng, v.lat, v.lng) - (Number(a.precision_m) || 0) - (Number(v.precision_m) || 0)));
+    const min = (D(v.visitado_en) - D(a.visitado_en)) / 60000, kmh = min > 0 ? m / 1000 / (min / 60) : Infinity;
+    const nivel = m < EVI.minViaje ? null : kmh > EVI.velMax ? "imposible" : kmh > EVI.velAlta ? "rapido" : null;
+    out[v.id] = { ant:a, m, min:Math.round(min), kmh:Number.isFinite(kmh) ? Math.round(kmh) : null, nivel, necesita:minNecesarios(m) }; }));
+  return out;
+});
+const mismoPuntoPorVisita = () => cacheAct("mismo", () => { const o = {}; alertasMismoPunto().forEach(g => g.visitas.forEach(v => { o[v.id] = g; })); return o; });
+// Cada chequeo: [estado ok|warn|mal|info, título, detalle, falta]. «Falta» es lo que en el juego sería un strike: un indicio de no haber estado ahí.
+function evidencia(v){ const memo = cacheAct("evi", () => new Map()); if (!memo.has(v.id)) memo.set(v.id, calcEvidencia(v)); return memo.get(v.id); }
+function calcEvidencia(v){
+  const ch = [], r = puntoRef(v), p = Number(v.precision_m);
+  if (v.lat == null){ ch.push(["mal", "Señal GPS", "La visita llegó sin ubicación: no hay forma de saber dónde se registró.", false]); return { nivel:"sin", ch }; }
+  ch.push(!Number.isFinite(p) ? ["warn", "Señal GPS", "El teléfono no informó la precisión.", false]
+    : p > EVI.precDebil ? ["mal", "Señal GPS", `±${Math.round(p)} m: señal débil, el punto puede estar corrido. No es falta: puede ser un local techado o una calle angosta.`, false]
+    : p > EVI.precBuena ? ["warn", "Señal GPS", `±${Math.round(p)} m: aceptable.`, false] : ["ok", "Señal GPS", `±${Math.round(p)} m.`, false]);
+  const sinPunto = !r || r.cal === "visita" || r.cal === "sin_ubicar", conf = r && PUNTO_CONFIABLE.includes(r.cal);
+  ch.push(sinPunto ? ["info", "Punto del comercio", r && r.cal === "visita" ? "Su único punto viene del GPS de una visita: no hay contra qué comparar." : "El comercio no tiene un punto en el mapa.", false]
+    : conf ? ["ok", "Punto del comercio", `Confiable: ${CAL_TXT[r.cal]}.`, false] : ["warn", "Punto del comercio", `Aproximado (${CAL_TXT[r.cal] || r.cal}): la distancia solo orienta.`, false]);
+  const dirErr = (v.con === "Nadie" && v.motivo === "Dirección errada") || v.direccion_ok === false;
+  if (!sinPunto && v.distancia_m != null){ const d = v.distancia_m;
+    if (dirErr) ch.push(["info", "Distancia al comercio", `${mDist(d)} de la dirección de la base. El ejecutivo dice que el comercio no está ahí${v.comercio_ubicado ? " y que lo ubicó en otro lugar" : ""}: la distancia no se juzga.`, false]);
+    else if (d <= REGLA.cerca) ch.push(["ok", "Distancia al comercio", `${mDist(d)}: estuvo en el comercio.`, false]);
+    else if (d <= REGLA.lejos) ch.push(["warn", "Distancia al comercio", `${mDist(d)}: cerca, pero no en la puerta.`, false]);
+    else ch.push(conf ? ["mal", "Distancia al comercio", `${mDist(d)} de un punto confiable del comercio.`, true] : ["warn", "Distancia al comercio", `${mDist(d)}, pero el punto del comercio es aproximado.`, false]); }
+  const vj = viajes()[v.id];
+  if (!vj) ch.push(["info", "Viaje desde la visita anterior", "Primera visita del día con GPS.", false]);
+  else if (vj.nivel === "imposible") ch.push(["mal", "Viaje desde la visita anterior", `${mDist(vj.m)} en ${vj.min} min${vj.kmh != null ? ` (${vj.kmh} km/h)` : ""} desde ${vj.ant.comercio || "la visita anterior"}. A ${EVI.velMax} km/h hacían falta al menos ${vj.necesita} min. Revisa también la anterior: la corrida puede ser cualquiera de las dos.`, true]);
+  else if (vj.nivel === "rapido") ch.push(["warn", "Viaje desde la visita anterior", `${mDist(vj.m)} en ${vj.min} min (${vj.kmh} km/h) desde ${vj.ant.comercio || "la visita anterior"}: posible solo en auto.`, false]);
+  else ch.push(["ok", "Viaje desde la visita anterior", `${mDist(vj.m)} en ${vj.min} min desde ${vj.ant.comercio || "la visita anterior"}.`, false]);
+  const g = mismoPuntoPorVisita()[v.id];
+  if (g && g.nivel !== "info"){ const lejosSuyo = !dirErr && conf && v.distancia_m != null && v.distancia_m > REGLA.lejos;
+    ch.push([lejosSuyo ? "mal" : "warn", "Mismo punto", `Registrada a 30 m o menos de otro comercio (${g.visitas.length} comercios en 90 min)${lejosSuyo ? ` y a ${mDist(v.distancia_m)} del suyo` : v.distancia_m != null && v.distancia_m <= REGLA.cerca ? ", pero cerca del suyo: pueden ser locales vecinos" : ""}.`, lejosSuyo]); }
+  const h = horaLima(v.visitado_en); if (h < REGLA.jornadaIni || h >= REGLA.jornadaFin) ch.push(["warn", "Hora", `${hh(v.visitado_en)}: fuera de la jornada (${REGLA.jornadaIni} a ${REGLA.jornadaFin} h).`, false]);
+  const lag = (D(v.recibido_en) - D(v.visitado_en)) / 60000;
+  if (lag < -2) ch.push(["warn", "Reloj del teléfono", `La visita dice ${hh(v.visitado_en)}, pero llegó al servidor a las ${hh(v.recibido_en)}: el reloj del teléfono estaba adelantado. No es falta por sí solo.`, false]);
+  else if (lag > REGLA.retrasoMin) ch.push(["warn", "Llegada al servidor", `Llegó ${Math.round(lag)} min después (sin señal o guardada en cola).`, false]);
+  const nivel = ch.some(c => c[0] === "mal") ? "debil" : sinPunto || v.distancia_m == null ? "sin" : ch.some(c => c[0] === "warn") ? "normal" : "fuerte";
+  return { nivel, ch, falta:ch.some(c => c[3]) };
+}
+const eviPill = v => { const [t, c] = EVI_NIVEL[evidencia(v).nivel]; return `<span class="evi ${c}" title="Evidencia de que estuvo en el comercio">${t}</span>`; };
+function fichaEvidencia(v){
+  const e = evidencia(v), [t, c] = EVI_NIVEL[e.nivel], ic = { ok:"✓", warn:"!", mal:"✕", info:"·" };
+  return `<div class="evi-caja"><div class="evi-cab"><span class="evi ${c}">${t}</span><span class="muted">${e.falta ? "Tiene un indicio de no haber estado en el comercio. Revísala antes de validarla." : e.nivel === "fuerte" ? "Todo calza: estuvo en el comercio." : e.nivel === "sin" ? "No hay contra qué comparar el GPS." : "Revisa los puntos marcados."} Solo avisa: la visita cuenta igual.</span></div>
+    <ul class="evi-ch">${e.ch.map(([k, ti, d]) => `<li class="${k}"><i>${ic[k]}</i><div><b>${esc(ti)}</b><small>${esc(d)}</small></div></li>`).join("")}</ul></div>`;
+}
+// Patrón por ejecutivo: misma precisión exacta en muchas visitas (algunas apps de ubicación falsa fijan la precisión). Solo es un patrón para mirar.
+function precisionRepetida(vs){
+  const n = {}; vs.forEach(v => { if (v.precision_m != null){ const k = Math.round(Number(v.precision_m)); n[k] = (n[k] || 0) + 1; } });
+  const [m, c] = Object.entries(n).sort((a, b) => b[1] - a[1])[0] || [null, 0], tot = vs.filter(v => v.precision_m != null).length;
+  return { m, c, pct:tot ? Math.round(c / tot * 100) : 0, alerta:c >= EVI.repMin && tot && c / tot * 100 >= EVI.repPct };
+}
+const FALTA_NIVEL = n => n === 0 ? ["Sin faltas", "e-f"] : n === 1 ? ["Aviso", "e-n"] : n === 2 ? ["Conversar", "e-d"] : ["Verificar por llamada", "e-d"];
+function panelEvidencia(){
+  const vs = S.act.filter(v => v.estado_anul !== "anulada"), ev = new Map(vs.map(v => [v.id, evidencia(v)]));
+  const filas = S.muTodos.map(e => { const t = vs.filter(v => v.correo === e.correo), gps = t.filter(v => v.lat != null), cnt = k => t.filter(v => ev.get(v.id).nivel === k).length;
+    const faltas = t.filter(v => ev.get(v.id).falta), dias = new Set(faltas.map(v => iso(v.visitado_en))).size, pr = precisionRepetida(gps);
+    return { e, n:t.length, f:cnt("fuerte"), no:cnt("normal"), d:cnt("debil"), s:cnt("sin"), imp:t.filter(v => (viajes()[v.id] || {}).nivel === "imposible").length,
+      mp:t.filter(v => ev.get(v.id).ch.some(c => c[1] === "Mismo punto" && c[3])).length, deb:gps.filter(v => Number(v.precision_m) > EVI.precDebil).length, pr, dias }; }).filter(f => f.n);
+  const L = vs.filter(v => ev.get(v.id).falta).sort((a, b) => D(b.visitado_en) - D(a.visitado_en));
+  return `<div class="panel" style="margin-bottom:16px"><div class="barra"><b>Control de evidencia</b><span class="lbl">como el chequeo de viaje de Pokémon GO, pero aquí nada se bloquea ni se descuenta: solo avisa · el ejecutivo no lo ve</span></div>
+    <div class="tabla-wrap"><table class="datos"><thead><tr><th>Ejecutivo</th><th class="n">Visitas</th><th class="n">Fuerte</th><th class="n">Normal</th><th class="n">Débil</th><th class="n">Sin referencia</th><th class="n">Viaje imposible</th><th class="n">Mismo punto</th><th class="n">Señal débil</th><th class="n">Precisión repetida</th><th class="n">Días con falta</th><th>Nivel</th></tr></thead>
+    <tbody>${filas.map(f => { const [nt, nc] = FALTA_NIVEL(f.dias); return `<tr><td><span class="ej">${AVATAR(f.e)}${esc(f.e.nombre)}</span></td><td class="n num">${f.n}</td><td class="n num">${f.f}</td><td class="n num">${f.no}</td><td class="n num ${f.d ? "mal" : ""}">${f.d}</td><td class="n num">${f.s}</td><td class="n num ${f.imp ? "mal" : ""}">${f.imp}</td><td class="n num ${f.mp ? "mal" : ""}">${f.mp}</td><td class="n num">${f.deb}</td><td class="n num" title="La precisión que más se repite y en qué parte de sus visitas con GPS">${f.pr.m == null ? "—" : `${f.pr.alerta ? `<span class="senal">±${f.pr.m} m · ${f.pr.pct} %</span>` : `±${f.pr.m} m · ${f.pr.pct} %`}`}</td><td class="n num">${f.dias}</td><td><span class="evi ${nc}">${nt}</span></td></tr>`; }).join("") || `<tr><td colspan="12" class="muted">Sin visitas en el periodo.</td></tr>`}</tbody></table></div>
+    <div class="barra" style="border-top:1px solid var(--linea)"><b>Visitas con falta</b><span class="lbl">toca una para verla en el mapa · ${L.length}</span></div>
+    <div class="eq-dias"><table class="datos"><thead><tr><th>Cuándo</th><th>Comercio</th><th>Por qué</th></tr></thead><tbody>${L.slice(0, 200).map(v => `<tr class="mu-f ${S.muSel && S.muSel.t === "v" && S.muSel.id === v.id ? "on" : ""}" data-mu-v="${esc(v.id)}" tabindex="0"><td>${fISO(iso(v.visitado_en))} ${hh(v.visitado_en)}<div>${esc(nombreCorto(ejDe(v.correo).nombre))}</div></td><td><b>${esc(v.comercio)}</b></td><td>${ev.get(v.id).ch.filter(c => c[3]).map(c => `<b>${esc(c[1])}</b>: ${esc(c[2])}`).join("<br>")}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">Ninguna en el periodo.</td></tr>`}</tbody></table></div>
+    <details class="ayuda"><summary>Cómo se calcula</summary><div class="ayuda-txt">Evidencia por visita: <b>Fuerte</b> = GPS con ±${EVI.precBuena} m o menos, a ${REGLA.cerca} m o menos de un punto confiable del comercio y sin otros avisos. <b>Normal</b> = algo para mirar (distancia de ${REGLA.cerca} a ${REGLA.lejos} m, punto aproximado, hora fuera de jornada, llegada tardía, reloj adelantado, mismo punto que un local vecino). <b>Débil</b> = al menos un chequeo en rojo. <b>Sin referencia</b> = sin GPS o comercio sin un punto propio con qué comparar (por ejemplo, el que solo tiene el GPS de una visita). Dirección errada: la distancia no se juzga. <b>Viaje imposible</b> = más de ${mDist(EVI.minViaje)} entre dos visitas seguidas del mismo día a más de ${EVI.velMax} km/h, descontando la precisión de ambos GPS (la «tabla de enfriamiento»: a ${EVI.velMax} km/h, 5 km piden ${minNecesarios(5000)} min y 10 km piden ${minNecesarios(10000)} min). <b>Falta</b> = un indicio de no haber estado en el comercio: viaje imposible (se marca en la segunda visita, pero la corrida puede ser la anterior), más de ${REGLA.lejos} m de un punto confiable o el mismo punto que otro comercio estando a más de ${REGLA.lejos} m de un punto confiable del suyo. La señal débil y el reloj adelantado avisan, pero no son falta. <b>Nivel</b> por días con falta en el periodo: 0 sin faltas · 1 aviso · 2 conversar · 3 o más verificar por llamada al comercio. <b>Precisión repetida</b>: la precisión que más se repite; se resalta si pasa del ${EVI.repPct} % con ${EVI.repMin} visitas o más. Al aire libre muchos teléfonos marcan ±2 a 5 m, así que sola no prueba nada. Un navegador no puede saber si el teléfono usa una app de ubicación falsa: estos chequeos detectan sus huellas, no la app.</div></details></div>`;
 }
 const NIVEL_TXT = { alta:["Alta", "n-alta"], media:["Media", "n-media"], info:["Informativa", "n-info"] };
 function panelValidacion(){
@@ -1978,6 +2064,7 @@ function cuerpoMapaUnico(enCurso){
     <div class="panel mu-panel"><div class="mu-tabs">${tabs}</div><div class="mu-cuerpo">${muPanel(tab, enCurso)}</div></div>
   </div>
   <div class="muted" style="font-size:12px;margin:8px 2px 14px">Toca una fila para verla en el mapa: se dibuja el punto donde se registró y la línea hasta el comercio. Las alertas avisan, no bloquean ni descartan visitas. Lejos: más de ${REGLA.lejos} m del comercio · Cerca: ${REGLA.cerca} a ${REGLA.lejos} m.</div>
+  ${enCurso && S.modo !== "eje" ? `<details class="mu-det" id="detEvidencia"><summary>Control de evidencia <small>chequeo de viaje, señal GPS y faltas por ejecutivo</small></summary>${panelEvidencia()}</details>` : ""}
   <details class="mu-det"><summary>Validación, plazo y anulaciones</summary>${panelValidacion()}</details>
   <details class="mu-det"><summary>Domicilios de referencia <small>dato restringido</small></summary>${panelDomicilios()}</details>`;
 }

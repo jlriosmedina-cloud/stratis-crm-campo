@@ -660,3 +660,15 @@ table.datos tr.on td{background:var(--azul-t)}
 .datos td .barrita{height:6px;margin-top:5px}
 .datos td.n.num{font-weight:500}
 @media (max-width:1100px){.contenido>.panel-llena{height:auto}.panel-llena .eq-dias.llena{max-height:60vh}}
+
+/* Control de evidencia (01/12) */
+.evi{display:inline-flex;align-items:center;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:99px;white-space:nowrap;margin:1px 4px 1px 0}
+.evi.e-f{background:var(--verde-t);color:var(--verde-txt)} .evi.e-n{background:var(--azul-t);color:var(--azul-txt)}
+.evi.e-d{background:var(--rojo-t);color:var(--rojo-txt)} .evi.e-s{background:var(--suelo);color:var(--muted);border:1px dashed var(--muted)}
+.evi-caja{margin-top:10px;border:1px solid var(--linea);border-radius:12px;padding:10px 12px;background:var(--tarjeta)}
+.evi-cab{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:1.4}
+.evi-ch{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+.evi-ch li{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:1.35}
+.evi-ch li i{flex:0 0 18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-weight:800;font-size:11px;background:var(--suelo);color:var(--muted)}
+.evi-ch li.ok i{background:var(--verde-t);color:var(--verde-txt)} .evi-ch li.warn i{background:var(--ambar-t);color:var(--ambar-txt)} .evi-ch li.mal i{background:var(--rojo-t);color:var(--rojo-txt)}
+.evi-ch li b{display:block} .evi-ch li small{color:var(--muted)}

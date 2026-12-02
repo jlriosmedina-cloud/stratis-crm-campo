@@ -728,6 +728,39 @@ await prueba('Vista del ejecutivo (26/11): interruptor, menú de 4 pestañas, un
   await p.click('#btnModo'); await p.waitForTimeout(500);
   assert.equal(await p.evaluate(() => [S.modo, S.vista, S.ej].join()), 'sup,directorio,todos'); assert.ok(await p.locator('#nav button').count() >= 9, 'debe volver el menú completo');
 });
+await prueba('Control de evidencia (01/12): fuerte, viaje imposible, dirección errada y sin referencia; solo avisa', async () => {
+  const id = n => `00000000-0000-0000-0000-0000000000e${n}`, en = h => ({ visitado_en: `${AYER}T${h}:00Z`, recibido_en: `${AYER}T${h}:20Z`, plazo_hasta: AYER });
+  const ref = { geo_lat: -12.0931, geo_lng: -77.0465, geo_calidad: 'numero', precision_m: 5 };
+  const E = [
+    visita(1, { ...ref, ...en('14:00'), id: id(1), customer_id: '00000021', comercio: 'Comercio Evidencia 1', lat: -12.0932, lng: -77.0466, distancia_m: 15 }),
+    // 10 km en 5 minutos: viaje imposible
+    visita(1, { ...ref, ...en('14:05'), id: id(2), customer_id: '00000022', comercio: 'Comercio Evidencia 2', lat: -12.0031, lng: -77.0466, distancia_m: 20, geo_lat: -12.0031, geo_lng: -77.0466 }),
+    // dirección errada a 3 km del punto de la base: la distancia no se juzga
+    visita(5, { ...ref, ...en('14:50'), con: 'Nadie', motivo: 'Dirección errada', que: 'Sin éxito', decision: null, direccion_ok: false, comercio_ubicado: true, id: id(3), customer_id: '00000023', comercio: 'Comercio Evidencia 3', lat: -12.0040, lng: -77.0466, distancia_m: 3000 }),
+    // comercio sin punto propio
+    visita(1, { ...en('15:30'), id: id(4), customer_id: '00000024', comercio: 'Comercio Evidencia 4', lat: -12.0045, lng: -77.0466, distancia_m: null, precision_m: 8 })
+  ];
+  await p.evaluate(e => { window.__FX._actE = S.act; S.act = S.act.concat(e); S.modo = 'sup'; S.vista = 'validacion'; S.dia = 'periodo'; S.filtro = 'todos'; elegirEj('todos'); window.__llamadas.length = 0; pintar(); }, E);
+  const r = await p.evaluate(ids => ids.map(i => { const v = S.act.find(x => x.id === i), e = evidencia(v); return [e.nivel, e.falta, senales(v).some(s => /Posible falta/.test(s[1]))]; }), E.map(v => v.id));
+  assert.deepEqual(r[0], ['fuerte', false, false], 'cerca de un punto confiable con buen GPS es «Fuerte»');
+  assert.deepEqual(r[1], ['debil', true, true], 'el viaje imposible es «Débil», falta y señal');
+  assert.equal(r[2][1], false, 'la dirección errada no es falta por la distancia: ' + await p.evaluate(i => JSON.stringify(evidencia(S.act.find(x => x.id === i)).ch.filter(c => c[3])), id(3)));
+  assert.equal(r[3][0], 'sin', 'sin punto del comercio es «Sin referencia»');
+  // ficha: chequeos de la visita, con el de viaje
+  await p.evaluate(i => { S.sel = i; pintar(); }, id(2)); await p.waitForTimeout(300);
+  const f = await p.locator('.evi-caja').innerText();
+  assert.ok(/Débil/.test(f) && /Viaje desde la visita anterior/.test(f) && /hacían falta al menos 1[01] min/.test(f), 'la ficha no muestra el chequeo de viaje: ' + f);
+  // panel por ejecutivo en el mapa, con la visita con falta
+  await p.evaluate(() => { S.vista = 'mapa'; S.geo = []; S.geoErr = ''; pintar(); document.querySelector('#detEvidencia').open = true; }); await p.waitForTimeout(300);
+  const t = await p.locator('#detEvidencia').textContent();
+  assert.ok(/Viaje imposible/.test(t) && /Comercio Evidencia 2/.test(t) && /Aviso|Conversar|Verificar/.test(t), 'el panel no lista la falta: ' + t.slice(0, 400));
+  // en la vista del ejecutivo no se ve
+  await p.evaluate(() => { S.modo = 'eje'; pintar(); }); await p.waitForTimeout(200);
+  assert.equal(await p.locator('#detEvidencia').count(), 0, 'el ejecutivo no debe ver el control de evidencia');
+  // solo avisa: ninguna escritura
+  assert.equal(await p.evaluate(() => window.__llamadas.filter(l => /validar|anular|observar|registrar/.test(l[0])).length), 0, 'el control de evidencia no escribe nada');
+  await p.evaluate(() => { S.modo = 'sup'; S.act = window.__FX._actE; S.sel = null; pintar(); });
+});
 if (errs.length) { fallas++; console.log('MAL errores de consola:', errs); }
 await b.close();
 console.log(fallas ? `\n${fallas} prueba(s) fallaron` : '\nTodas las pruebas del escritorio pasaron');
