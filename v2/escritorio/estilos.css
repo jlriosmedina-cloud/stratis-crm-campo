@@ -11,24 +11,6 @@
   /* rampa secuencial del mapa: claro = poco, oscuro = mucho */
   --s0:#E3EDFB; --s1:#b7d3f6; --s2:#86b6ef; --s3:#5598e7; --s4:#2a78d6; --s5:#1c5cab; --sin:#E6E9F1;
 }
-@media (prefers-color-scheme: dark){
-  :root:not([data-theme="light"]){ color-scheme:dark;
-    --ink:#EEF1FA; --texto:#D8DEF0; --muted:#8F99BE; --linea:#2A3360; --suelo:#0B0F26; --tarjeta:#141A3A; --hover:#1B224A;
-    --azul-t:#1E2760; --naranja-t:#4A2616; --verde-t:#0F3A31; --rojo-t:#4A1E29; --ambar-t:#3E2E10;
-    --rail:#070A1C; --rail-txt:#AEB6DC; --sombra:0 6px 18px rgba(0,0,0,.35);
-    --verde-txt:#5FE3C1; --ambar-txt:#F0C674; --rojo-txt:#FF8FA3; --azul-txt:#9FA6FF; --navy-2:#9FA6FF;
-    --ej1:#DB5CA6; --ej2:#6F7BFF; --ej3:#E36A2E; --ej4:#14A98A; --ej5:#F0C674; --ej6:#FF8FA3;
-    --s0:#26356A; --s1:#104281; --s2:#1c5cab; --s3:#2a78d6; --s4:#5598e7; --s5:#9ec5f4; --sin:#1B2248;
-  }
-}
-:root[data-theme="dark"]{ color-scheme:dark;
-  --ink:#EEF1FA; --texto:#D8DEF0; --muted:#8F99BE; --linea:#2A3360; --suelo:#0B0F26; --tarjeta:#141A3A; --hover:#1B224A;
-  --azul-t:#1E2760; --naranja-t:#4A2616; --verde-t:#0F3A31; --rojo-t:#4A1E29; --ambar-t:#3E2E10;
-  --rail:#070A1C; --rail-txt:#AEB6DC; --sombra:0 6px 18px rgba(0,0,0,.35);
-  --verde-txt:#5FE3C1; --ambar-txt:#F0C674; --rojo-txt:#FF8FA3; --azul-txt:#9FA6FF; --navy-2:#9FA6FF;
-  --ej1:#DB5CA6; --ej2:#6F7BFF; --ej3:#E36A2E; --ej4:#14A98A; --ej5:#F0C674; --ej6:#FF8FA3;
-  --s0:#26356A; --s1:#104281; --s2:#1c5cab; --s3:#2a78d6; --s4:#5598e7; --s5:#9ec5f4; --sin:#1B2248;
-}
 *{box-sizing:border-box}
 html,body{height:100%}
 html,body{height:100%}
@@ -167,7 +149,6 @@ input[type=checkbox]{accent-color:var(--naranja);width:15px;height:15px}
 .leaflet-tooltip.etq{font-family:inherit;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;background:var(--tarjeta);color:var(--ink);border:1px solid var(--linea);box-shadow:0 2px 6px rgba(0,0,0,.15)}
 .leaflet-tooltip.etq::before{display:none}
 .leaflet-container{font-family:inherit}
-:root[data-theme="dark"] .mapa-real .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}
 .leaflet-control-attribution{font-size:9px}
 .mapa .pie{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;font-size:11.5px;color:var(--muted);border-top:1px solid var(--linea);background:var(--tarjeta);flex-wrap:wrap;gap:6px}
 .linea-t{display:flex;flex-direction:column;gap:0}
@@ -331,7 +312,6 @@ table.datos tr.err td{background:var(--rojo-t)}
 .mapa-dist-wrap{display:grid;grid-template-columns:minmax(0,1fr) 340px;min-height:300px}
 .mapa-dist-col{display:flex;flex-direction:column;min-width:0;border-right:1px solid var(--linea)}
 .mapa-dist{height:clamp(280px,40vh,360px);width:100%;background:var(--suelo)}   /* un solo alto para todos los mapas del escritorio */
-:root[data-theme="dark"] .mapa-dist .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.8) contrast(.9)}
 .md-leyenda{display:flex;flex-direction:column;gap:5px;padding:10px 12px;border-top:1px solid var(--linea);font-size:12px}
 .md-leyenda b{color:var(--ink)}
 .md-leyenda .leyenda-ej span:first-child{color:inherit;font-weight:400}
@@ -374,8 +354,6 @@ table.datos tr.err td{background:var(--rojo-t)}
 .md-ejs td,.md-ejs th{padding:7px 6px}
 .md-ejs th{letter-spacing:.04em}
 .md-ejs .ej small{display:block;font-size:11px;color:var(--muted)}
-:root[data-theme="dark"] .chip.on{background:var(--azul);border-color:var(--azul)}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .chip.on{background:var(--azul);border-color:var(--azul)}}
 @media (max-width:1300px){.mapa-dist-wrap{grid-template-columns:1fr}.mapa-dist-col{border-right:0;border-bottom:1px solid var(--linea)}.md-lado{max-height:none}}
 
 /* Feedback de la visita */
@@ -451,13 +429,10 @@ table.datos tr.fuera td{background:var(--hover)}
 .pq-col{display:grid;gap:16px;align-content:start}
 .pq-ceros{font-size:11.5px;color:var(--muted);line-height:1.45;margin-top:4px}
 .lnk{border:0;background:none;padding:0;color:var(--azul-txt);cursor:pointer;font:inherit;text-decoration:underline;text-underline-offset:2px}
-/* Base 2026-11: selector de ejecutivo, ojo de privacidad, Base y bloques y «ver su celular» */
+/* Base 2026-11: selector de ejecutivo, Base y bloques y «ver su celular» */
 #gEj{font-weight:700;color:var(--ink);min-width:150px}
 #gEj:disabled{opacity:.55}
 .btn[hidden]{display:none}
-.btn.ojo.cerrado{background:var(--navy);border-color:var(--navy);color:#fff}
-:root[data-theme="dark"] .btn.ojo.cerrado{background:var(--azul);border-color:var(--azul)}
-@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) .btn.ojo.cerrado{background:var(--azul);border-color:var(--azul)} }
 .oculto{letter-spacing:.12em;color:var(--muted);font-weight:700}
 .btn.chico{padding:4px 8px;font-size:11.5px;gap:5px;text-decoration:none}
 .btn.chico svg{width:13px;height:13px}
@@ -581,7 +556,6 @@ table.datos tr.on td{background:var(--azul-t)}
 .mu-cuerpo .datos th{letter-spacing:.04em;font-size:10px}
 .mu-cuerpo .datos .barrita{min-width:50px}
 .negro{width:10px;height:10px;border-radius:50%;background:#0B0F26;border:1px solid #fff;box-shadow:0 0 0 1px #0B0F26;display:inline-block}
-:root[data-theme="dark"] .negro{background:#fff;border-color:#0B0F26;box-shadow:0 0 0 1px #fff}
 .cab-kpis .ck-sel{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12px;opacity:.95;background:none;padding:0}
 .cab-kpis .ck-sel select{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.28);border-radius:9px;padding:6px 10px;font-weight:700}
 .cab-kpis .ck-sel select option{color:#1b2340}
@@ -672,3 +646,168 @@ table.datos tr.on td{background:var(--azul-t)}
 .evi-ch li i{flex:0 0 18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-weight:800;font-size:11px;background:var(--suelo);color:var(--muted)}
 .evi-ch li.ok i{background:var(--verde-t);color:var(--verde-txt)} .evi-ch li.warn i{background:var(--ambar-t);color:var(--ambar-txt)} .evi-ch li.mal i{background:var(--rojo-t);color:var(--rojo-txt)}
 .evi-ch li b{display:block} .evi-ch li small{color:var(--muted)}
+
+/* Diseño claro y suave (02/12, prototipo aprobado por Jose): un solo tema claro, menú y cabecera en blanco,
+   franja de cifras sobre la misma superficie y colores menos cargados. El naranja de la marca queda para la acción principal. */
+:root{ color-scheme:light;
+  --navy:#1E2540; --navy-2:#4C57C9; --azul:#4C57C9; --naranja:#E8743F; --verde:#4FA58C; --rojo:#CF7385; --ambar:#D2A54E;
+  --ink:#1E2540; --texto:#454E68; --muted:#737B92; --linea:#E3E6EE; --suelo:#F5F6F9; --tarjeta:#FFFFFF; --hover:#F7F8FB;
+  --azul-t:#EEF0FA; --naranja-t:#FCEBE2; --verde-t:#E8F4F0; --rojo-t:#FAEBEE; --ambar-t:#FBF4E4;
+  --rail:#FFFFFF; --rail-txt:#454E68; --rail-on:#1E2540; --rail-line:#E3E6EE;
+  --sombra:0 6px 18px rgba(30,37,64,.07); --foco:#4C57C9;
+  --verde-txt:#2D7562; --ambar-txt:#8A6620; --rojo-txt:#9E4356; --azul-txt:#3A44A8;
+  --ej1:#B07A9E; --ej2:#6A74CF; --ej3:#C98B5E; --ej4:#4FA58C; --ej5:#B79A4E; --ej6:#C97A88;
+}
+.rail{border-right:1px solid var(--linea)}
+.rail .marca{color:var(--naranja)}
+.rail .prod small{color:var(--muted)}
+.nav button:hover{background:var(--hover);color:var(--ink)}
+.nav button.on{background:var(--azul-t);color:var(--azul-txt)}
+.nav button .cnt{background:var(--naranja-t);color:#B4532A}
+.nav button.on .cnt{background:#fff;color:var(--azul-txt)}
+.nav .sec{color:var(--muted);opacity:1}
+.rail .pie{color:var(--muted)}
+.top{border-bottom:0}
+.cab-kpis{background:var(--tarjeta);color:var(--ink);border-bottom:1px solid var(--linea);padding:4px 22px 14px}
+.cab-kpis .ck{border-left:1px solid var(--linea)}
+.cab-kpis .ck b,.cab-kpis .ck.or b,.cab-kpis .ck.vd b{color:var(--ink);font-weight:700}
+.cab-kpis .ck span,.cab-kpis .ck-per{color:var(--muted);opacity:1}
+.cab-kpis .ck-sel{color:var(--muted)}
+.cab-kpis .ck-sel select{background:var(--tarjeta);color:var(--ink);border:1px solid var(--linea)}
+.chip.on{background:var(--azul-t);border-color:var(--azul);color:var(--azul-txt)}
+.chip.on .c{background:#fff;color:var(--azul-txt)}
+.pq-alc button.on{background:var(--azul-t);border-color:var(--azul);color:var(--azul-txt)}
+.tabs button.on{color:var(--azul-txt);border-bottom-color:var(--azul)}
+.btn.v{background:var(--verde-t);border-color:var(--verde-t);color:var(--verde-txt)}
+.btn.a{background:var(--ambar-t);border-color:var(--ambar-t);color:var(--ambar-txt)}
+.btn.r{background:var(--rojo-t);border-color:var(--rojo-t);color:var(--rojo-txt)}
+.toast{background:var(--ink)}
+.login{background:var(--suelo)}
+.login .caja{border:1px solid var(--linea);box-shadow:var(--sombra)}
+.velo{background:rgba(30,37,64,.32)}
+.barrita i{background:var(--azul)}
+
+/* Hoy (02/12): bandeja «Para hacer hoy» */
+.hoy-panel{margin-bottom:16px}
+.hoy-band{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:12px}
+.hoy-t{display:flex;gap:12px;align-items:center;border:1px solid var(--linea);border-radius:12px;padding:12px;background:var(--tarjeta);text-align:left;width:100%;min-height:64px}
+.hoy-t:hover{background:var(--hover)}
+.hoy-t b{display:block;color:var(--ink);font-size:13.5px}
+.hoy-t small{display:block;color:var(--muted);font-size:12px;line-height:1.35}
+.hoy-n{font-size:22px;font-weight:700;min-width:46px;text-align:center;border-radius:9px;padding:4px 6px;background:var(--suelo);color:var(--muted);flex:none}
+.hoy-n.az{background:var(--azul-t);color:var(--azul-txt)} .hoy-n.warn{background:var(--ambar-t);color:var(--ambar-txt)} .hoy-n.bad{background:var(--rojo-t);color:var(--rojo-txt)} .hoy-n.ok{background:var(--verde-t);color:var(--verde-txt)}
+@media (max-width:1100px){.hoy-band{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:760px){.hoy-band{grid-template-columns:1fr}}
+
+/* Jerarquía y color (02/12, prototipo aprobado por Jose): fondo azul grisáceo, tarjetas blancas que resaltan,
+   navy para la estructura (menú activo, cifra protagonista) y naranja para la acción. Logo oficial sobre su recuadro navy. */
+:root{ --marca:#1F2A5C; --marca-2:#2E3B78; --marca-t:#DCE0F2 }
+body,.app{background:#DDE3F1}
+.main{background:linear-gradient(180deg,#C8D2EC 0,#DDE3F1 360px,#DDE3F1 100%)}
+.top{background:#C8D2EC;border-bottom:0}
+.top .sel,.top .btn:not(.p){background:rgba(255,255,255,.75)}
+.rail{background:#EEF1F9;border-right:1px solid #CFD7EA}
+.nav button:hover{background:#E1E6F3;color:var(--ink)}
+.nav button.on,.nav button.on:hover{background:var(--marca);color:#fff;box-shadow:0 4px 12px rgba(31,42,92,.25)}
+.nav button.on .cnt{background:#fff;color:var(--marca)}
+.rail .marca.logo{background:#0C1137;border-radius:12px;padding:12px 14px;margin:0 0 8px;display:flex;align-items:center;letter-spacing:0}
+.rail .marca.logo img{display:block;width:118px;height:auto}
+.login .marca.logo{display:inline-flex;background:#0C1137;border-radius:10px;padding:10px 14px;margin-bottom:12px}
+.login .marca.logo img{display:block;width:120px;height:auto}
+.btn.p{box-shadow:0 4px 12px rgba(232,116,63,.35)}
+.panel,.card,.tile,.ayuda,.mu-det,.tm-card{border-color:transparent;box-shadow:0 1px 2px rgba(30,37,64,.05),0 6px 16px rgba(30,37,64,.06);border-radius:14px}
+/* franja de cifras: tarjetas sobre el fondo, con la cobertura en navy */
+.cab-kpis{background:transparent;border-bottom:0;padding:14px 22px 4px;display:grid;grid-template-columns:1.5fr repeat(5,minmax(0,1fr));gap:12px;align-items:stretch}
+.cab-kpis .ck{background:var(--tarjeta);border:0;border-radius:14px;padding:12px 14px!important;box-shadow:0 1px 2px rgba(30,37,64,.05),0 6px 16px rgba(30,37,64,.06);gap:2px;min-width:0}
+.cab-kpis .ck .ic{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;margin-bottom:6px;background:var(--marca-t);color:var(--marca)}
+.cab-kpis .ck .ic svg{width:15px;height:15px}
+.cab-kpis .ck b{color:var(--ink);font-size:22px}
+.cab-kpis .ck span{color:var(--muted)}
+.cab-kpis .ck.hero{order:-1;grid-column:span 1;background:linear-gradient(135deg,var(--marca) 0%,var(--marca-2) 100%);color:#fff;position:relative;overflow:hidden}
+.cab-kpis .ck.hero b{color:#fff;font-size:32px}
+.cab-kpis .ck.hero span{color:#C9CFEE}
+.cab-kpis .ck.hero .ic{background:rgba(255,255,255,.12);color:#fff}
+.cab-kpis .ck.hero .tr{height:6px;background:rgba(255,255,255,.18);border-radius:3px;margin-top:8px;position:relative}
+.cab-kpis .ck.hero .tr i{position:absolute;inset:0 auto 0 0;background:var(--naranja);border-radius:3px}
+.cab-kpis .ck-sel,.cab-kpis .ck-per{grid-column:1/-1;justify-self:end;color:var(--muted)}
+.cab-kpis .ck-sel select{background:rgba(255,255,255,.85)}
+@media (max-width:1100px){.cab-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.cab-kpis .ck.hero{grid-column:1/-1}}
+@media (max-width:760px){.cab-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Hoy: saludo, pendientes en color sólido y «al día» en gris */
+.hoy-saludo h2{font-size:17px;margin:0;color:var(--ink)}
+.hoy-n.f-az{background:var(--marca);color:#fff} .hoy-n.f-warn{background:var(--naranja);color:#fff} .hoy-n.f-bad{background:var(--rojo);color:#fff}
+.hoy-aldia{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:0 12px 12px;font-size:12.5px;color:var(--muted)}
+.hoy-aldia button{border:1px solid var(--linea);background:var(--suelo);border-radius:999px;padding:4px 10px;color:var(--muted);font-weight:600;font-size:12px;display:inline-flex;gap:6px;align-items:center}
+.hoy-aldia button:hover{background:var(--hover);color:var(--ink)}
+.hoy-aldia .hoy-n{display:none}
+.login{background:linear-gradient(180deg,#C8D2EC 0,#DDE3F1 100%)}
+
+/* Diálogo dentro de la página (02/12) */
+.dlg-velo{background:rgba(30,37,64,.38);z-index:90}
+.dlg{background:var(--tarjeta);border-radius:16px;width:min(460px,100%);padding:20px;display:flex;flex-direction:column;gap:10px;box-shadow:0 20px 50px rgba(30,37,64,.25)}
+.dlg h3{font-size:16px;margin:0;color:var(--ink)}
+.dlg p{margin:0;color:var(--texto);font-size:13px;line-height:1.5}
+.dlg-lbl{font-size:12px;color:var(--muted);font-weight:600}
+.dlg textarea{width:100%;border:1px solid var(--linea);border-radius:10px;padding:8px 10px;font:inherit;resize:vertical;background:var(--tarjeta);color:var(--ink)}
+.dlg-cnt{font-size:11.5px;color:var(--muted)}
+.dlg-acc{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.btn.peligro{background:var(--rojo);border-color:var(--rojo);color:#fff}
+
+/* Actividad (02/12): el detalle de la visita en tres bloques */
+.ficha .blq{border:1px solid var(--linea);border-radius:12px;padding:12px 14px;background:var(--tarjeta)}
+.ficha .blq-t{display:flex;align-items:center;gap:8px;font-size:11.5px;margin-bottom:10px}
+.ficha .blq-t i{font-style:normal;width:20px;height:20px;border-radius:50%;display:inline-grid;place-items:center;background:var(--marca);color:#fff;font-size:11px;letter-spacing:0}
+.blq-frase{font-size:16px;font-weight:800;color:var(--ink);line-height:1.3;margin-bottom:10px}
+.blq-frase small{display:block;font-size:12.5px;font-weight:600;color:var(--muted);margin-top:2px}
+
+/* Cartera (02/12): chips con contador, orden por columna y ficha lateral */
+.car-chips{padding-top:6px;padding-bottom:8px}
+.car-ord{background:none;border:0;padding:0;font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer;white-space:nowrap}
+.car-ord.on{color:var(--azul-txt)}
+.car-tabla tr.car-f{cursor:pointer}
+.car-tabla tr.car-f:hover td{background:var(--hover)}
+.car-tabla tr.car-f.on td{background:var(--azul-t)}
+.cdrawer-velo{position:fixed;inset:0;background:rgba(30,37,64,.28);z-index:70}
+.cdrawer{position:fixed;top:0;right:0;bottom:0;width:min(520px,100%);background:var(--tarjeta);z-index:71;box-shadow:-12px 0 40px rgba(30,37,64,.18);display:flex;flex-direction:column}
+.cdrawer-cab{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;padding:18px 20px;border-bottom:1px solid var(--linea)}
+.cdrawer-cab h2{font-size:18px;margin:0 0 2px}
+.cdrawer-cab .muted{font-size:12px}
+.cdrawer-cuerpo{flex:1;overflow:auto;padding:16px 20px 28px;display:flex;flex-direction:column;gap:10px}
+.cdrawer-cuerpo h3{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:10px 0 0}
+/* Gráficos de un solo tono (02/12): Tiempos en la escala del navy de la marca */
+.tiempos td .cel{background:color-mix(in srgb,var(--marca) calc(var(--i,0)*85%),#EEF1F9)}
+.tm-bars i.on{background:var(--marca)}
+/* Mapa (02/12): distancia escrita sobre la línea marcación → comercio */
+.leaflet-tooltip.etq-dist{background:var(--ink);color:#fff;border:0;font-size:11.5px;padding:3px 8px;border-radius:999px;box-shadow:0 2px 8px rgba(30,37,64,.25)}
+/* 02/12: fuera de Hoy, la franja queda solo con el selector de periodo */
+.cab-kpis.solo-per{display:flex;justify-content:flex-end;padding:6px 22px 0}
+.cab-kpis.solo-per:empty{display:none}
+.leyenda-ej span:first-child{color:inherit;font-weight:400}
+/* Actividad (02/12): las cifras de arriba en una línea de chips, para dar espacio a la lista y al detalle */
+.act-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.act-chips .tile{display:inline-flex;align-items:baseline;gap:8px;padding:7px 14px;border-radius:999px;min-width:0}
+.act-chips .tile .k{font-size:11px;letter-spacing:.04em}
+.act-chips .tile .v{font-size:17px;margin:0}
+.act-chips .tile .v small{font-size:11.5px}
+.act-chips .tile .d{display:none}
+.act-chips .tile.acc .d,.act-chips .tile.con-d .d{display:inline;margin:0;font-size:11.5px}
+@media (max-width:760px){.act-chips .tile{border-radius:14px}}
+
+/* Observaciones de Jose (02/12) */
+/* Equipo: el gráfico ocupa el ancho y la lista por ejecutivo queda a su lado, sin un hueco vacío */
+.acu-fila{align-items:stretch;gap:20px}
+.acu-graf{flex:1 1 auto;min-width:0}
+.graf-acu,.acu-graf .graf-acu{max-width:none;width:100%}
+.acu-ej{flex:0 0 250px;max-width:250px;border-left:1px solid var(--linea);padding-left:18px}
+@media (max-width:1100px){.acu-fila{flex-direction:column}.acu-ej{flex:auto;max-width:none;border-left:0;padding-left:0}}
+/* Mapa: la tabla de la derecha tiene su propio scroll y acompaña al mapa */
+.mu-panel{max-height:calc(clamp(420px,64vh,620px) + 46px);overflow:hidden}
+.mu-panel .mu-cuerpo{flex:1;min-height:0;overflow:auto}
+.mu-panel .mu-cuerpo thead th{position:sticky;top:0;background:var(--tarjeta);z-index:1}
+@media (max-width:1240px){.mu-panel{max-height:520px}}
+/* Actividad: el detalle de la visita gana espacio frente a la lista */
+.split{grid-template-columns:minmax(0,1.15fr) minmax(420px,1fr)}
+@media (max-width:1500px){.split{grid-template-columns:minmax(0,1fr) minmax(400px,.95fr)}}
+@media (max-width:1100px){.split{grid-template-columns:1fr}}
+.ficha .cab h2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.graf-acu,.acu-graf .graf-acu{max-height:340px}

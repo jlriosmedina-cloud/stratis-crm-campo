@@ -30,6 +30,7 @@ export const STUB = `
       getSession: () => ok({ session: window.__FX.sesion }),
       onAuthStateChange: () => ({ data: { subscription: { unsubscribe(){} } } }),
       signOut: () => ok(null),
+      resetPasswordForEmail: (c, o) => { window.__llamadas.push(['auth.resetPasswordForEmail', { correo: c, redirectTo: o && o.redirectTo }]); return ok({}); },
       signInWithPassword: () => ok({ session: window.__FX.sesion }),
       // cambiar la clave: se anota solo el largo, nunca la clave
       updateUser: a => { window.__llamadas.push(['auth.updateUser', { largo: (a && a.password || '').length }]); return window.__FX.claveError ? mal(window.__FX.claveError) : ok({ user: {} }); }

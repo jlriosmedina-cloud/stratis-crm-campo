@@ -364,6 +364,19 @@ caso('las funciones nuevas nacen cerradas para anon y PUBLIC, y abiertas para au
   await db.exec('drop function public.v2_funcion_de_prueba()');
   assert.equal(r.anon, false, 'anon puede ejecutarla'); assert.equal(r.publico, false, 'PUBLIC puede ejecutarla'); assert.equal(r.auth, true, 'authenticated no puede ejecutarla');
 });
+caso('03/12: solo quien está en v2_creadores_usuarios y tiene escritorio puede crear usuarios; anon no ejecuta la función', async () => {
+  const puede = async c => (await como(c, 'select public.v2_puede_crear_usuarios() as x')).rows[0].x;
+  assert.equal(await puede(ANA), false, 'sin estar en la lista no debe poder');
+  await db.exec(`insert into v2_creadores_usuarios(correo) values ('${ANA}'), ('${EJ}')`);
+  assert.equal(await puede(ANA), true, 'en la lista y con escritorio debe poder');
+  assert.equal(await puede(EJ), false, 'en la lista pero sin escritorio no debe poder');
+  await falla(como(null, 'select public.v2_puede_crear_usuarios()'), /permission denied/);
+  await db.exec(`insert into v2_bitacora_usuarios(correo, rol, hecho_por) values ('x@ejemplo.com', 'Ejecutivo', '${ANA}')`);
+  assert.equal((await como(ANA, 'select * from v2_creadores_usuarios')).rows.length, 0, 'con sesión no debe leer la lista de creadores (RLS sin políticas)');
+  assert.equal((await como(ANA, 'select * from v2_bitacora_usuarios')).rows.length, 0, 'con sesión no debe leer la bitácora de usuarios');
+  await db.exec(`delete from v2_bitacora_usuarios`);
+  await db.exec(`delete from v2_creadores_usuarios`);
+});
 // ---------- tipificaciones del 29/09 ----------
 // Comercios nuevos para no chocar con la regla de una visita por comercio y día
 async function nuevoComercio(n){

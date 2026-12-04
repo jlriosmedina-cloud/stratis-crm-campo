@@ -468,7 +468,7 @@ textarea.campo{min-height:78px;resize:vertical}
 "use strict";
 const SUPABASE_URL = "https://xwvpnagvdrjffayzsnke.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_-WtGPS_yJYllxVMR0RCDQg_kQHLHSPq";   // publicable por diseño
-const BUILD = "9109e1";
+const BUILD = "80347e";
 var sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth:{ persistSession:true, autoRefreshToken:true, storageKey:"stratis-v2-sesion" } });
 // Vista previa (carpeta /prueba/): la misma app con los datos reales, pero sin escribir nada.
 // Solo deja pasar las lecturas; cualquier guardado responde con un aviso.
@@ -754,7 +754,7 @@ function botonOjo(){
   return `<button type="button" class="ojo${S.ver ? " on" : ""}" data-ojo aria-pressed="${S.ver}">${S.ver ? ICON.ojo : ICON.ojoNo}<span>${S.ver ? "Datos visibles" : "Datos ocultos"}</span></button>`;
 }
 // Vista «como» (solo lectura): se quita todo lo que escribe
-const SOLO_ESCRITURA = "[data-registrar],[data-mover],[data-armar],[data-dictar-visita],[data-editar],[data-guardar-datos],[data-corr],[data-acc],[data-seg],[data-recup-accion],[data-enviar-cola],[data-corregir-cola],[data-corregir-hoy]";
+const SOLO_ESCRITURA = "[data-registrar],[data-mover],[data-armar],[data-sug-usar],[data-dictar-visita],[data-editar],[data-guardar-datos],[data-corr],[data-acc],[data-seg],[data-recup-accion],[data-enviar-cola],[data-corregir-cola],[data-corregir-hoy]";
 const baseVisible = l => S.como ? l.filter(c => c.correo === S.como.correo && (c.origen !== "salida" || (c.visitas || 0) > 0)) : l;
 // Ruta propia (21/10): el ejecutivo mueve comercios entre rutas y cambia el orden (v2_armar_ruta). La recomendada queda en
 // ruta_rec y orden_rec; ruta y orden pasan a ser la que manda en el celular. Sin ruta_propia (o con la base de antes), todo igual.
@@ -967,6 +967,121 @@ async function armarRuta(ruta, ids){
   if (error) return /fetch|network|conex/i.test(error.message) ? "Sin señal. Inténtalo cuando vuelva la conexión." : error.message;
   await recargarBase(); return "";
 }
+/* Ruta sugerida del día (Jose, 04/12/2026). Las rutas «Cluster» salen de la carga de la base y no cambian. Esta se arma aquí, cada
+   día, con lo que le queda al ejecutivo: comercios por visitar y revisitas de seguimiento (no estaba quien decide, cerrado hoy,
+   nadie atendió), todos con punto en el mapa. Cercanía primero (zona de hasta 3 km); dentro de la zona van antes los de mayor
+   potencial y las revisitas. No guarda nada: «Usar y ajustar» la abre en el armado de ruta (v2_armar_ruta) para que el ejecutivo
+   la cambie. No toca visitas ni el medidor (Regla n.º 1). */
+const RADIO_ZONA = 3000, SUG_OPCIONALES = 4;
+const hoyLima = () => new Date().toLocaleDateString("en-CA", { timeZone:"America/Lima" });
+const fechaLima = ts => ts ? new Date(ts).toLocaleDateString("en-CA", { timeZone:"America/Lima" }) : "";
+const diasEntre = (a, b) => Math.round((new Date(b + "T12:00:00Z") - new Date(a + "T12:00:00Z")) / 86400000);
+// Por qué se sugiere volver: "decide" (no estaba quien decide: Reagendada o Sin éxito) o "nadie" (cerrado hoy / nadie atendió)
+function tipoRevisita(c){
+  if (!fueVisitado(c)) return "";
+  if (c.ultima_que === "Reagendada" || c.ultima_que === "Sin éxito") return "decide";
+  if (c.ultima_que === "Nadie" && (c.ultima_motivo === "Cerrado" || c.ultima_motivo === "No atendió")) return "nadie";
+  return "";
+}
+function candidatosSug(){
+  const hoy = hoyLima();
+  return S.base.filter(c => {
+    if (!movible(c) || !tieneGeo(c) || c.geo_calidad === "sin_ubicar") return false;
+    if (hayBloques() && !esNueva(c)) return false;
+    if (!fueVisitado(c)) return c.estado === "por";
+    const t = tipoRevisita(c);
+    if (!t || c.estado === "rea" || c.estado === "des" || c.estado === "can") return false;
+    if (fechaLima(c.ultima_visita) >= hoy) return false;            // ya se visitó hoy
+    return !c.volver_el || c.volver_el <= hoy;                       // si quedó fecha para volver, solo desde ese día
+  });
+}
+// El cálculo pesa (distancias entre comercios) y pintar() se llama muchas veces: se guarda por día y por estado de la base
+let _cacheSug = { k:"", z:null };
+function zonasSugeridas(n){
+  const k = hoyLima() + "|" + S.base.length + "|" + S.base.reduce((a, c) => a + (c.visitas || 0) + (c.volver_el ? 1 : 0) + (c.ruta_propia ? 1 : 0), 0) + "|" + (S.sugBase || 0);
+  if (_cacheSug.k !== k) _cacheSug = { k, z:calcularZonasSug() };
+  return _cacheSug.z.slice(0, n || 3);
+}
+function calcularZonasSug(){
+  const n = 3, hoy = hoyLima(), cs = candidatosSug();
+  if (!cs.length) return [];
+  const pots = cs.map(c => Number(c.potencial) || 0).filter(x => x > 0).sort((a, b) => a - b);
+  const tope = pots.length ? pots[Math.min(pots.length - 1, Math.floor(pots.length * 0.9))] : 1;
+  const item = c => { const rev = tipoRevisita(c), p = Math.min(1, (Number(c.potencial) || 0) / tope);
+    return { c, rev, p, w: 1 + 1.5 * p + (rev === "decide" ? 1.2 : rev === "nadie" ? 0.8 : 0) + (c.volver_el && c.volver_el <= hoy ? 0.8 : 0) }; };
+  let resto = cs.map(item);
+  const zonas = [];
+  while (zonas.length < (n || 3) && resto.length){
+    let mejor = null;
+    for (const s of resto){
+      const miembros = resto.filter(x => x === s || metrosEntre(s.c.geo_lat, s.c.geo_lng, x.c.geo_lat, x.c.geo_lng) <= RADIO_ZONA);
+      const pts = miembros.reduce((a, x) => a + x.w, 0);
+      if (!mejor || pts > mejor.pts) mejor = { miembros, pts };
+    }
+    const m = mejor.miembros, lat = m.reduce((a, x) => a + x.c.geo_lat, 0) / m.length, lng = m.reduce((a, x) => a + x.c.geo_lng, 0) / m.length;
+    // en la zona: mayor peso y menor distancia al centro; los 8 primeros son del día y los 4 siguientes, opcionales
+    const punt = m.map(x => ({ ...x, s: x.w - 0.5 * metrosEntre(lat, lng, x.c.geo_lat, x.c.geo_lng) / RADIO_ZONA })).sort((a, b) => b.s - a.s);
+    const dia = ordenarCamino(punt.slice(0, DEL_DIA)), opc = ordenarCamino(punt.slice(DEL_DIA, DEL_DIA + SUG_OPCIONALES), dia[dia.length - 1]);
+    const cuenta = {}; dia.forEach(x => { const d = x.c.distrito || "Sin distrito"; cuenta[d] = (cuenta[d] || 0) + 1; });
+    const nombre = Object.entries(cuenta).sort((a, b) => b[1] - a[1])[0][0];
+    zonas.push({ nombre, dia, opc, total: m.length, porVisitar: m.filter(x => !x.rev).length, revisitas: m.filter(x => x.rev).length });
+    const usados = new Set(m.map(x => x.c.customer_id)); resto = resto.filter(x => !usados.has(x.c.customer_id));
+  }
+  return zonas;
+}
+// Empieza por el de mayor peso (o el más cercano al último punto) y sigue por el más cercano
+function ordenarCamino(l, desde){
+  const q = l.slice(), out = [];
+  if (!q.length) return out;
+  let i0 = 0;
+  if (desde) q.forEach((x, i) => { if (metrosEntre(desde.c.geo_lat, desde.c.geo_lng, x.c.geo_lat, x.c.geo_lng) < metrosEntre(desde.c.geo_lat, desde.c.geo_lng, q[i0].c.geo_lat, q[i0].c.geo_lng)) i0 = i; });
+  else q.forEach((x, i) => { if (x.w > q[i0].w) i0 = i; });
+  let a = q.splice(i0, 1)[0]; out.push(a);
+  while (q.length){
+    let j = 0; q.forEach((x, i) => { if (metrosEntre(a.c.geo_lat, a.c.geo_lng, x.c.geo_lat, x.c.geo_lng) < metrosEntre(a.c.geo_lat, a.c.geo_lng, q[j].c.geo_lat, q[j].c.geo_lng)) j = i; });
+    a = q.splice(j, 1)[0]; out.push(a);
+  }
+  return out;
+}
+// Google Maps no filtra por estado: va exactamente la lista sugerida (hasta 10 puntos)
+function urlParadas(l){
+  const pts = l.slice(0, 10).map(x => x.c.geo_lat + "," + x.c.geo_lng);
+  if (!pts.length) return "#";
+  const way = pts.slice(0, -1);
+  return "https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=" + encodeURIComponent(pts[pts.length - 1]) + (way.length ? "&waypoints=" + encodeURIComponent(way.join("|")) : "");
+}
+const nombreRutaSug = Z => ("Sugerida " + fISO(hoyLima()) + " · " + Z.nombre).slice(0, 80);
+function etiquetaSug(x){
+  const c = x.c, t = [];
+  if (x.rev === "decide") t.push("Revisita · no estaba quien decide" + (c.ultima_visita ? " · hace " + diasEntre(fechaLima(c.ultima_visita), hoyLima()) + " d" : ""));
+  else if (x.rev === "nadie") t.push("Revisita · " + (c.ultima_motivo === "Cerrado" ? "estaba cerrado" : "nadie atendió") + (c.ultima_visita ? " · hace " + diasEntre(fechaLima(c.ultima_visita), hoyLima()) + " d" : ""));
+  else t.push(dirDe(c) || c.distrito || "");
+  if (x.p >= 0.66) t.push("potencial alto");
+  return t.filter(Boolean).join(" · ");
+}
+function filasSug(l, desde){
+  return l.map((x, i) => `<button class="parada" data-ficha="${esc(x.c.customer_id)}"><span class="n"${x.rev ? ` style="background:var(--ambar-t);color:var(--ambar)"` : ""}>${desde + i + 1}</span><span class="t"><b>${esc(nombreDe(x.c))}</b><small>${esc(etiquetaSug(x))}</small></span>${x.rev ? `<span class="pill e-seg">Volver</span>` : `<span class="pill ${estadoCom(x.c).c}">${estadoCom(x.c).t}</span>`}</button>`).join("");
+}
+function tarjetaSugerida(){
+  if (S.admin) return "";
+  const zs = zonasSugeridas(3);
+  if (!zs.length) return "";
+  const i = Math.min(S.sugZona || 0, zs.length - 1), Z = zs[i];
+  return `<div class="lista" style="padding-bottom:0"><div class="card sug-card">
+    <div class="fila-ent"><div><div class="eyebrow">Ruta sugerida de hoy</div><h2>${esc(Z.nombre)}</h2></div><span class="pill e-por">${Z.dia.length} paradas</span></div>
+    <div class="nota">Se arma cada día con lo que te queda: ${Z.porVisitar} por visitar${Z.revisitas ? ` y ${Z.revisitas} para volver a ver` : ""} en esta zona (hasta 3 km). Va primero lo de mayor potencial y las revisitas, por si te quedan de camino.</div>
+    <div class="paradas">${filasSug(Z.dia, 0)}</div>
+    ${Z.opc.length ? `<div class="nota" style="margin-top:8px"><b>Opcionales</b> · si te queda tiempo</div><div class="paradas">${filasSug(Z.opc, Z.dia.length)}</div>` : ""}
+    <div class="nav2"><a class="btn btn-sec" href="${urlParadas(Z.dia)}" target="_blank" rel="noopener">${ICON.ruta} Google Maps</a><button class="btn btn-pri" data-sug-usar>Usar y ajustar</button></div>
+    ${zs.length > 1 ? `<button class="btn btn-lin btn-full" data-sug-otra>Ver otra zona (${i + 1} de ${zs.length})</button>` : ""}
+  </div></div>`;
+}
+function usarSugerida(){
+  const zs = zonasSugeridas(3); if (!zs.length) return;
+  const Z = zs[Math.min(S.sugZona || 0, zs.length - 1)], ids = Z.dia.map(x => x.c.customer_id);
+  S.armar = { ruta:nombreRutaSug(Z), ids, nuevos:ids.slice(), cambiado:true, enviando:false, error:"" };
+  S._mantenerScroll = true; pintar();
+}
 const diasQuedan = () => S.periodo ? Math.max(0, Math.ceil((new Date(S.periodo.fin + "T23:59:59-05:00") - new Date())/86400000)) : 0;
 
 /* ---------------- vistas ---------------- */
@@ -1060,6 +1175,7 @@ function vistaInicio(){
       ${B ? tarjetasBloque(B) : ""}
       ${!hayRutas && mios.length ? `<div class="card ruta-hoy"><div class="fila-ent"><div><div class="eyebrow">${S.admin ? "Comercios tomados" : "Tus comercios"}</div><h2>Últimos visitados</h2></div><span class="pill e-por">${mios.length}</span></div>
         <div class="paradas">${mios.slice(0,10).map((c,i) => `<button class="parada" data-ficha="${c.customer_id}"><span class="n">${i+1}</span><span class="t"><b>${esc(nombreDe(c))}</b><small>${esc([c.distrito, dirDe(c)].filter(Boolean).join(" · ") || idVisible(c))}</small></span><span class="pill ${estadoCom(c).c}">${estadoCom(c).t}</span></button>`).join("")}</div></div>` : ""}
+      ${(() => { if (S.admin) return ""; const z = zonasSugeridas(1)[0]; return z ? `<button class="acceso" data-vista="rutas" style="grid-column:1/-1;min-height:0;flex-direction:row;align-items:center;gap:12px;margin-bottom:12px"><span class="ico" style="background:var(--naranja-t);color:var(--naranja)">${ICON.ruta}</span><b>Ruta sugerida de hoy · ${esc(z.nombre)}</b><small style="margin-left:auto">${z.dia.length} paradas${z.revisitas ? " · " + z.revisitas + " revisitas" : ""}</small></button>` : ""; })()}
       ${rutaHoy ? `<div class="card ruta-hoy">
         <div class="fila-ent"><div><div class="eyebrow">${S.admin ? "Primera ruta pendiente" : "Tu ruta de hoy"}</div><h2>${esc(rutaHoy.nombre)}</h2></div><span class="pill e-por">${rutaHoy.cs.length} comercios</span></div>
         <div class="nav2" style="grid-template-columns:1fr"><a class="btn btn-sec" href="${urlRuta(rutaHoy.cs.some(c => !opcional(c) && c.estado === "por") ? rutaHoy.cs.filter(c => !opcional(c)) : rutaHoy.cs.filter(c => c.estado === "por").length ? rutaHoy.cs.filter(c => c.estado === "por") : rutaHoy.cs)}" target="_blank" rel="noopener">${ICON.ruta} Abrir la ruta en Google Maps</a></div>
@@ -1195,6 +1311,7 @@ function vistaRutas(){
   return `<div class="vista">
     <div class="barra"><h1>Rutas</h1><div style="color:var(--cabecera-sub);font-size:13px">Grupos de comercios cercanos: un día de trabajo cada uno.</div></div>
     ${!S.base.some(c => c.ruta) ? `<div class="lista"><div class="vacio">Las rutas se arman cuando llegue la base completa con distritos y direcciones. Mientras tanto, busca el comercio en ${S.admin?"Base":"Mi base"}.</div></div>` : ""}
+    ${S.armar ? "" : tarjetaSugerida()}
     ${tarjetaArmar(rs)}
     <div class="lista">${S.base.some(c => c.ruta) && rs.length ? rs.map(r => { const hechos = r.cs.filter(c => c.visitas > 0).length;
       return `<div class="com"><div class="l1"><span>${r.cs.length} comercios${r.cs.some(c => c.ruta_propia) ? " · armada por ti" : ""}</span><span class="pill ${hechos===r.cs.length?"e-rea":"e-por"}">${hechos} de ${r.cs.length} visitados</span></div><b>${esc(r.nombre)}</b>
@@ -1204,7 +1321,7 @@ function vistaRutas(){
 }
 // «Armar mi ruta de hoy» (21/10): elegir la ruta, ordenar con ▲▼, sumar comercios de otras rutas y guardar (v2_armar_ruta)
 function tarjetaArmar(rs){
-  if (S.admin || !misRutas().length) return "";
+  if (S.admin || (!misRutas().length && !S.armar)) return "";
   const a = S.armar;
   if (!a){ const h = rutaHoyDe(rs.filter(r => misRutas().includes(r.nombre)));
     return `<div class="lista" style="padding-bottom:0"><div class="card armar-card"><div><div class="eyebrow">Tu ruta de hoy</div><h2>${esc(h ? h.nombre : "Elige una ruta")}</h2></div>
@@ -1215,7 +1332,7 @@ function tarjetaArmar(rs){
   const propias = deRuta(a.ruta).filter(c => c.ruta_propia);
   return `<div class="lista" style="padding-bottom:0"><div class="card armar-card">
     <div class="eyebrow">Armar mi ruta de hoy</div>
-    <select id="armarRuta" class="campo" aria-label="Ruta">${misRutas().map(r => `<option ${a.ruta===r?"selected":""}>${esc(r)}</option>`).join("")}</select>
+    <select id="armarRuta" class="campo" aria-label="Ruta">${(misRutas().includes(a.ruta) ? misRutas() : [a.ruta, ...misRutas()]).map(r => `<option ${a.ruta===r?"selected":""}>${esc(r)}</option>`).join("")}</select>
     <div class="paradas">${a.ids.map((id, i) => { const c = porId(id) || { customer_id:id }; return `<div class="parada"><span class="n">${i+1}</span><span class="t"><b>${esc(nombreDe(c))}</b><small>${esc(a.nuevos.includes(id) ? "Viene de " + (c.ruta || "sin ruta") : dirDe(c))}</small></span>
       <span class="ordenar"><button data-armar-subir="${i}" aria-label="Subir" ${i ? "" : "disabled"}>▲</button><button data-armar-bajar="${i}" aria-label="Bajar" ${i < a.ids.length - 1 ? "" : "disabled"}>▼</button>${a.nuevos.includes(id) ? `<button data-armar-quitar="${i}" aria-label="Quitar">✕</button>` : ""}</span></div>`; }).join("")}</div>
     ${fuera.length ? `<select id="armarAgregar" class="campo" aria-label="Agregar un comercio"><option value="">Agregar un comercio de otra ruta…</option>${fuera.map(c => `<option value="${esc(c.customer_id)}">${esc(nombreDe(c))} · ${esc(c.ruta || "sin ruta")}</option>`).join("")}</select>` : ""}
@@ -2486,6 +2603,8 @@ function enlazar(){
   const ma = p.querySelector("#moverA"); if (ma) ma.onchange = () => { S.mover.destino = ma.value; S.mover.error = ""; S._mantenerScroll = true; pintar(); };
   const mn = p.querySelector("#moverNueva"); if (mn) mn.oninput = e => { S.mover.nueva = e.target.value; };
   p.querySelectorAll("[data-armar]").forEach(b => b.onclick = () => abrirArmar(b.dataset.armar || misRutas()[0]));
+  p.querySelectorAll("[data-sug-usar]").forEach(b => b.onclick = usarSugerida);
+  p.querySelectorAll("[data-sug-otra]").forEach(b => b.onclick = () => { S.sugZona = ((S.sugZona || 0) + 1) % Math.max(1, zonasSugeridas(3).length); S._mantenerScroll = true; pintar(); });
   p.querySelectorAll("[data-armar-cancelar]").forEach(b => b.onclick = () => { S.armar = null; S._mantenerScroll = true; pintar(); });
   p.querySelectorAll("[data-armar-guardar]").forEach(b => b.onclick = () => guardarArmar(false));
   p.querySelectorAll("[data-armar-volver]").forEach(b => b.onclick = () => guardarArmar(true));

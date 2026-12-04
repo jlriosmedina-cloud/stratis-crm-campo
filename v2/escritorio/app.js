@@ -8,6 +8,7 @@
 const SUPABASE_URL = "https://xwvpnagvdrjffayzsnke.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_-WtGPS_yJYllxVMR0RCDQg_kQHLHSPq";   // publicable por diseño
 const BUILD = "{{BUILD}}";
+const HASH0 = location.hash;   // 02/12: se guarda antes de que Supabase procese y limpie el enlace del correo
 var sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth:{ persistSession:true, autoRefreshToken:true, storageKey:"stratis-v2-sesion" } });
 
 /* ---------- reglas de las señales (umbrales) ---------- */
@@ -72,12 +73,14 @@ const mDist = m => m == null ? "sin ubicación" : m < 1000 ? `${m} m` : `${(m/10
 const claseDist = v => v.distancia_m == null ? "no" : v.distancia_m <= REGLA.cerca ? "ok" : v.distancia_m <= REGLA.lejos ? "med" : "mal";
 const nombreCorto = n => String(n || "").split(" ")[0];
 const num = n => Number(n || 0).toLocaleString("es-PE");
-// Ojo de privacidad (base 2026-11): cerrado al entrar y sin recordar el estado. Oculta montos, potenciales,
-// volúmenes, celulares y correos en pantalla. Lo descargable (Base para BBVA, presentación, PDF) no cambia.
+// Jose (02/12): se retira el ojo de privacidad; montos, potenciales, volúmenes, celulares y correos se ven siempre.
+// `priv` y OCULTO se quedan para no tocar cada pantalla que los usa.
 const OCULTO = `<span class="oculto" title="Abre el ojo para verlo">••••</span>`;
 const priv = txt => S.ver ? txt : OCULTO;
+// Logo oficial de Stratis (recursos/logo_stratis.png, de la plantilla corporativa): blanco sobre navy #0C1137; se muestra sobre su propio recuadro navy.
+const LOGO = "{{RECURSO:logo_stratis.png}}";
 const S = { sesion:null, yo:null, admin:false, periodo:null, cargando:true, error:"",
-  vista:"directorio", filtro:"todos", ej:"todos", ver:false, verCel:null, dia:"hoy", soloSenal:false, sel:null, marcadas:new Set(), accion:null, ocupado:false,
+  vista:"hoy", filtro:"todos", ej:"todos", ver:true, verCel:null, dia:"hoy", soloSenal:false, sel:null, marcadas:new Set(), accion:null, ocupado:false,
   act:[], actEn:null, base:[], baseMap:{}, docMap:{}, ejecutivos:[], bit:{}, trx:{}, nuevas:new Set(), pausa:false, ultimaRecep:null,
   tab:"traza", traza:null, busca:"", carga:{ tipo:"diario", archivo:null, filas:null, hecho:false, resultado:null }, cargas:[], avance:null, avanceErr:"", retenidas:[] };
 
@@ -107,17 +110,15 @@ const ICON = {
   salir:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>',
 };
 
-/* ---------- tema ---------- */
-const temaActual = () => document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-function cambiarTema(){
-  const t = temaActual() === "dark" ? "light" : "dark";
-  document.documentElement.dataset.theme = t;
-  try { localStorage.setItem("stratis-esc-tema", t); } catch(e){}
-  pintar();
-}
+/* ---------- tema: solo claro (Jose, 02/12) ---------- */
+const temaActual = () => "light";
 
 /* ---------- ejecutivos y avatares ---------- */
+// 02/12: un comercio sin ejecutivo (correo vacío) ya no se agrega como «ejecutivo fantasma» a la lista del equipo
+const SIN_EJ = Object.freeze({ correo:null, nombre:"Sin ejecutivo", ini:"—", color:"#9aa3b8" });
+const ayudaCalculo = t => `<details class="ayuda"><summary>Cómo se calcula</summary><div class="ayuda-txt">${esc(t)}</div></details>`;
 function ejDe(correo){
+  if (!correo) return SIN_EJ;
   let e = S.ejecutivos.find(x => x.correo === correo);
   if (!e){
     const v = S.act.find(x => x.correo === correo);
@@ -199,10 +200,11 @@ async function cargar(){
     // Quién entra lo decide la base (tabla v2_acceso_escritorio), no el rol: por ahora, solo Jose.
     const acc = await sb.rpc("v2_puede_escritorio");
     if (acc.error) throw acc.error;
-    if (acc.data !== true){ S.denegado = true; S.nuevaClave = null; await sb.auth.signOut().catch(() => {}); S.sesion = null; throw new Error("La vista de escritorio todavía no está habilitada para tu usuario. Tu CRM de campo sigue en el celular, igual que siempre."); }
+    if (acc.data !== true){ S.denegado = true; S.nuevaClave = null; await sb.auth.signOut({ scope:"local" }).catch(() => {}); /* local: no cierra su sesión del celular */ S.sesion = null; throw new Error("La vista de escritorio todavía no está habilitada para tu usuario. Tu CRM de campo sigue en el celular, igual que siempre."); }
     S.yo = u.data; S.admin = true;
     S.periodo = p.data || null;
     const us = await sb.from("usuarios").select("correo,nombre,nombre_corto,rol,activo").eq("activo", true).order("nombre");
+    S.usuarios = us.data || [];
     S.ejecutivos = (us.data || []).filter(x => x.rol === "Ejecutivo").map((x, i) => ({ correo:x.correo, nombre:x.nombre_corto || x.nombre, ini:iniciales(x.nombre_corto || x.nombre), color:COLORES[i % COLORES.length] }));
     await Promise.all([cargarActividad(true), cargarBase(), cargarAvance(), cargarFbInferido(), cargarMsiInferido(), cargarRetenidas()]);
   } catch(e){ S.error = e.message || String(e); }
@@ -304,7 +306,7 @@ const sumaMeta = cid => { const c = S.baseMap[cid]; return !S.hayOrigen || (!!c 
 // Selector de ejecutivo (base 2026-11): todas las vistas se leen con el ejecutivo elegido o con el equipo.
 // Solo filtra mientras se pinta; las descargas y las acciones siempre usan los datos completos.
 function elegirEj(correo){
-  S.ej = correo || "todos"; S.mEj = S.ej; S.fbEj = S.pqEj = S.ej === "todos" ? "" : S.ej;
+  S.ej = correo || "todos"; S.mEj = S.ej; S.carFicha = null; S.fbEj = S.pqEj = S.ej === "todos" ? "" : S.ej;
   S.sel = null; S.mDist = null; S.mVista = null;
 }
 function conEj(fn){
@@ -339,7 +341,11 @@ function escuchar(){
   try {
     sb.channel("escritorio-visitas").on("postgres_changes", { event:"*", schema:"public", table:"v2_visitas" }, () => { clearTimeout(S._rt); S._rt = setTimeout(() => cargarActividad(true), 800); }).subscribe();
   } catch(e){}
+  // 02/12 (Jose): el escritorio va en tiempo real. La actividad se lee cada 30 s y el resto (base, seguimientos, recuperos, retenidas) cada 2 min;
+  // al volver a la pestaña se lee todo de nuevo. Las descargas leen todo justo antes de armarse.
   setInterval(() => { if (!S.pausa && document.visibilityState === "visible") cargarActividad(true); }, 30000);
+  setInterval(() => { if (!S.pausa && document.visibilityState === "visible") refrescarTodo(true); }, 120000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && !S.pausa && S.yo && Date.now() - (S._todoEn || 0) > 30000) refrescarTodo(true); });
   setInterval(() => { const el = $("#vivoTxt"); if (el && !S.pausa) el.textContent = textoVivo(); }, 5000);
   setInterval(revisarVersion, 5 * 60000); setTimeout(revisarVersion, 60000);
 }
@@ -356,7 +362,7 @@ async function revisarVersion(){
 function textoVivo(){
   if (!S.ultimaRecep) return "En vivo · sin visitas todavía";
   const seg = Math.max(0, Math.round((Date.now() - S.ultimaRecep)/1000));
-  return `En vivo · última recepción hace ${seg < 60 ? seg + " s" : seg < 3600 ? Math.round(seg/60) + " min" : Math.round(seg/3600) + " h"}`;
+  return `En vivo · hace ${seg < 60 ? seg + " s" : seg < 3600 ? Math.round(seg/60) + " min" : Math.round(seg/3600) + " h"}`;
 }
 
 /* =========================================================================
@@ -387,7 +393,10 @@ async function accion(id, tipo, motivo, nota){
    ========================================================================= */
 function toast(txt){ const t = $("#toast"); if (!t) return; $("#toastTxt").textContent = txt; t.classList.add("on"); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove("on"), 4200); }
 // Orden del prototipo 4.0: primero la supervisión (Directorio, Equipo, Mapa de calor, Cartera, Actividad, Ubicación, Cierres) y, aparte, las herramientas de gestión.
+ICON.hoy = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg>';
+// 02/12 (prototipo aprobado por Jose): «Hoy» es la primera pantalla; junta lo que espera una decisión de Jose.
 const VISTAS = [
+  ["hoy","Hoy", ICON.hoy, () => tareasHoy(true).total],
   ["directorio","Directorio", ICON.ind, null],
   ["resumen","Resumen", ICON.resumen, null],
   ["equipo","Equipo", ICON.equipo, null],
@@ -401,15 +410,21 @@ const VISTAS = [
   ["--","Herramientas"],
   ["indicadores","Indicadores", ICON.ind, null],
   ["cargas","Cargas", ICON.carga, null],
+  ["config","Configuración", ICON.salir, null],
   ["auditoria","Auditoría", ICON.aud, null],
 ];
-// Jose (26/11): el menú queda solo con las pestañas del prototipo; las herramientas siguen en el código y se abren por su dirección (#cargas, #rutas…).
-const NAV_VISTAS = VISTAS.slice(0, VISTAS.findIndex(v => v[0] === "--"));
+// Menú (02/12): las pantallas del prototipo; «Resumen» sale (repetía Hoy y Equipo), «Directorio» vive como pestaña de Equipo
+// y «Cargas» vuelve al menú, dentro de Reportes. Indicadores, Auditoría y Resumen siguen abriéndose por su dirección (#resumen, #auditoria…).
+const NAV_VISTAS = VISTAS.slice(0, VISTAS.findIndex(v => v[0] === "--")).filter(v => v[0] !== "resumen" && v[0] !== "directorio").concat(VISTAS.filter(v => v[0] === "cargas"));
 // Vista del ejecutivo (26/11): el interruptor de arriba deja la pantalla como la ve un ejecutivo (Jose y Gabriel); solo lee, no escribe nada.
 const NAV_EJE = [["avance","Mi avance",ICON.equipo],["cartera","Mi cartera",ICON.cartera],["actividad","Mi actividad",ICON.cola],["alertas","Mis alertas",ICON.cola],["mapa","Mi mapa",ICON.mapa]];
 function claveEje(){ return S.vista === "miavance" ? "avance" : S.vista === "cartera" ? "cartera" : S.vista === "validacion" ? "actividad" : S.vista === "mapa" ? (S.muTab === "ale" ? "alertas" : "mapa") : ""; }
+// 02/12 (prototipo): el menú se agrupa en Supervisión, Gestión y Reportes; ninguna pantalla se quita.
+const SECCION_NAV = { hoy:"Supervisión", cartera:"Gestión", tiempos:"Reportes" };
+// 02/12: Equipo y Directorio son una sola pantalla con dos pestañas
+const tabsEquipo = () => `<div class="tabs eq-tabs" role="tablist" aria-label="Vistas de Equipo">${[["equipo","Avance diario"],["directorio","Periodos y distritos"]].map(([k, t]) => `<button role="tab" id="tabEq-${k}" aria-selected="${S.vista === k}" class="${S.vista === k ? "on" : ""}" data-vista="${k}">${t}</button>`).join("")}</div>`;
 function pintarNav(){
-  $("#nav").innerHTML = S.modo === "eje" ? NAV_EJE.map(([k,t,i]) => `<button class="${claveEje()===k?"on":""}" data-eje="${k}">${i}${t}</button>`).join("") : NAV_VISTAS.map(([k,t,i,c]) => k === "--" ? `<div class="sec">${t}</div>` : `<button class="${S.vista===k?"on":""}" data-vista="${k}">${i}${t}${c ? `<span class="cnt">${c()}</span>` : ""}</button>`).join("");
+  $("#nav").innerHTML = S.modo === "eje" ? NAV_EJE.map(([k,t,i]) => `<button class="${claveEje()===k?"on":""}" data-eje="${k}">${i}${t}</button>`).join("") : NAV_VISTAS.map(([k,t,i,c]) => k === "--" ? `<div class="sec">${t}</div>` : `${SECCION_NAV[k] ? `<div class="sec">${SECCION_NAV[k]}</div>` : ""}<button class="${S.vista===k || (k === "equipo" && S.vista === "directorio") ? "on" : ""}" data-vista="${k}">${i}${t}${c ? `<span class="cnt">${c()}</span>` : ""}</button>`).join("");
   const p = S.periodo;
   $("#pieRail").innerHTML = p ? `<b>Periodo ${esc(pNom(p))} · ${fISO(p.ini)} – ${fISO(p.fin)}</b>${S.base.length} comercios · ${S.ejecutivos.length} ejecutivos · build ${BUILD}` : `<b>Sin periodo abierto</b>build ${BUILD}`;
 }
@@ -421,23 +436,27 @@ function cabKpis(){
   const L = (S.periodos || []).filter(p => String(p.ini) <= hoyISO()), cur = S.periodo.id;
   const per = L.find(p => p.id === S.dirPer) || L.find(p => p.id === cur) || { id:cur };
   let T = null; try { const d = datosPeriodo(per); if (d && !d.cargando && !d.err && d.act) T = statsDir(d); } catch(e){}
-  const it = (n, t, cls) => `<div class="ck ${cls || ""}"><b class="num">${n}</b><span>${t}</span></div>`;
+  const it = (n, t, cls, ic) => `<div class="ck ${cls || ""}">${ic ? `<span class="ic">${ic}</span>` : ""}<b class="num">${n}</b><span>${t}</span></div>`;
+  const cob = T && T.asig ? Math.round(T.vis * 100 / T.asig) : null;
+  const hero = `<div class="ck hero"><span class="ic">${ICON.ind}</span><span>visitados únicos · cobertura de cartera</span><b class="num">${cob == null ? "…" : cob + " %"}</b><span>${T ? `${T.vis} de ${T.asig} comercios asignados` : "leyendo…"}</span><div class="tr"><i style="width:${Math.min(cob || 0, 100)}%"></i></div></div>`;
   cargarSegs(per.id); const nSeg = S.segs && S.segs[per.id] ? S.segs[per.id].length : null;
   // el selector manda sobre Directorio, Mapa de calor y Ubicación (cada una guardaba su periodo; ahora se cambian juntos)
   const sel = L.length > 1 ? `<label class="ck-sel">Periodo <select id="cabPer" aria-label="Periodo">${L.map(p => `<option value="${esc(p.id)}" ${p.id === per.id ? "selected" : ""}>${esc(pNom(p))} · ${esc(pRango(p))}${p.id === cur ? " · en curso" : ""}</option>`).join("")}</select></label>` : `<span class="ck-per">Periodo ${esc(pNom(per))}</span>`;
-  k.innerHTML = it(T ? T.asig : "…", "cartera asignada") + it(T ? T.vis : "…", "visitados únicos", "or") + it(T ? T.reg : "…", "visitas realizadas", "vd") + it(T ? T.con : "…", "con contacto") + it("—", "reactivados BBVA · sin corte") + it(nSeg == null ? "…" : nSeg, "seguimientos") + sel;
+  if (S.vista !== "hoy"){ k.innerHTML = sel; k.classList.add("solo-per"); return; } k.classList.remove("solo-per");
+  k.innerHTML = it(T ? T.asig : "…", "cartera asignada", "", ICON.cartera) + hero + it(T ? T.reg : "…", "visitas realizadas", "", ICON.cola) + it(T ? T.con : "…", "con contacto", "", ICON.equipo) + it("—", "reactivados BBVA · sin corte", "", ICON.fb) + it(nSeg == null ? "…" : nSeg, "seguimientos", "", ICON.aud) + sel;
 }
 function pintar(){
   const app = $("#app");
   if (S.nuevaClave){ app.innerHTML = vistaNuevaClave(); return; }
   if (!S.sesion && !S.denegado){ app.innerHTML = vistaLogin(); return; }
   if (S.cargando){ app.innerHTML = `<div class="cargando"><span class="spin"></span>Cargando el CRM…</div>`; return; }
-  if (S.error){ app.innerHTML = `<div class="login"><div class="caja"><div class="marca">STRATIS</div><h1>${S.denegado ? "Esta vista no es para tu usuario" : "No se pudo entrar"}</h1><p>${esc(S.error)}</p>${S.denegado ? `<a class="btn p" href="../" style="text-decoration:none">Ir al CRM de campo</a><button class="btn" data-otro-usuario style="margin-top:8px">Entrar con otro usuario</button>` : `<button class="btn" data-salir>${ICON.salir} Salir</button>`}</div></div>`; return; }
+  if (S.error){ app.innerHTML = `<div class="login"><div class="caja"><div class="marca logo"><img src="${LOGO}" alt="Stratis" width="132" height="32"></div><h1>${S.denegado ? "Esta vista no es para tu usuario" : "No se pudo entrar"}</h1><p>${esc(S.error)}</p>${S.denegado ? `<a class="btn p" href="../" style="text-decoration:none">Ir al CRM de campo</a><button class="btn" data-otro-usuario style="margin-top:8px">Entrar con otro usuario</button>` : `<button class="btn" data-salir>${ICON.salir} Salir</button>`}</div></div>`; return; }
   if (!app.querySelector(".rail")) app.innerHTML = cascaron();
   if (S.modo === "eje"){
     if (S.ej === "todos" && S.ejecutivos.length) elegirEj(S.ejecutivos[0].correo);
     if (!["miavance","cartera","validacion","mapa"].includes(S.vista)) S.vista = "miavance";
   }
+  if (S.vista !== "cartera") S.carFicha = null;
   pintarNav();
   $("#vivoTxt").textContent = S.pausa ? "Actualización en pausa" : textoVivo();
   $("#vivo").classList.toggle("pausa", S.pausa);
@@ -446,14 +465,16 @@ function pintar(){
   $("#quien").title = (S.yo.nombre || "") + " · " + S.yo.rol.toLowerCase(); $("#quien").innerHTML = `<span class="avatar" style="background:var(--naranja)">${esc(iniciales(S.yo.nombre_corto || S.yo.nombre))}</span>${esc(nombreCorto(S.yo.nombre_corto || S.yo.nombre))} · ${esc(S.yo.rol.toLowerCase())}`;
   cabKpis();
   const c = $("#contenido");
-  const T = { miavance:["Mi avance","Cómo va el ejecutivo elegido contra su meta del periodo y qué le queda pendiente. Es la pantalla tal como la ve él."],
+  const T = { hoy:["Hoy","Lo que espera tu decisión y cómo va el día de cada ejecutivo. Nada de esto bloquea ni descuenta visitas."],
+              config:["Configuración","Claves de acceso y usuarios del CRM."],
+              miavance:["Mi avance","Cómo va el ejecutivo elegido contra su meta del periodo y qué le queda pendiente. Es la pantalla tal como la ve él."],
               seguimiento:["Seguimiento","Qué hace cada ejecutivo para que los comercios visitados se reactiven: sus check-ins contra los comercios que BBVA reporta reactivados."],
               resumen:["Resumen de gestión","Cartera, visitas y contacto del equipo en el periodo, y cómo va cada ejecutivo."],
               tiempos:["Consulta de tiempos","A qué hora registra visitas cada ejecutivo: por día, acumulado del periodo, por franjas y el detalle de los registros."],
               reporte:["Reporte de gestión del equipo","Resumen del periodo, gestión por ejecutivo con su ventana de trabajo y las franjas del día."],
               validacion:["Actividad","Las visitas se aceptan como las registra el ejecutivo, sin validar la dirección. Si ves algo puntual puedes observarla (el ejecutivo la ve «en revisión» y la corrige) o anularla (deja de contar)."],
               cartera:["Cartera","Los comercios del periodo con su última visita y lo que sigue: visitar, volver a visitar o validar la dirección."],
-              directorio:["Directorio","Cobertura, contacto y dirección errada de cada periodo, por ejecutivo y por distrito. Elige el periodo arriba: los cerrados se leen tal como quedaron."],
+              directorio:["Equipo","Cobertura, contacto y dirección errada de cada periodo, por ejecutivo y por distrito. Elige el periodo arriba: los cerrados se leen tal como quedaron."],
               equipo:["Equipo","Comercios visitados por día contra la meta diaria, y cómo terminó cada gestión. Haz clic en un día para ver sus visitas."],
               mapa:["Mapa","Distribución por distrito, visitas, comercios por visitar, distancia del registro al comercio y alertas, todo en un solo mapa."],
               auditoria:["Modo auditoría","Trazabilidad de cada registro, patrones por ejecutivo y cruce con la data de BBVA."],
@@ -463,20 +484,19 @@ function pintar(){
   $("#titulo").textContent = T[S.vista][0]; $("#subtitulo").textContent = T[S.vista][1];
   $("#btnModo").textContent = S.modo === "eje" ? "Volver a supervisión" : "Ver como ejecutivo"; $("#btnModo").setAttribute("aria-pressed", String(S.modo === "eje"));
   $("#gEj").innerHTML = `${S.modo === "eje" ? "" : '<option value="todos">Equipo completo</option>'}${S.ejecutivos.map(e => `<option value="${esc(e.correo)}" ${S.ej === e.correo ? "selected" : ""}>${esc(e.nombre)}</option>`).join("")}`;
-  $("#gEj").disabled = S.vista === "cargas" || S.vista === "directorio"; $("#gEj").title = S.vista === "cargas" ? "Las cargas son de todo el equipo" : S.vista === "directorio" ? "El directorio es de todo el equipo" : "Ver todas las vistas de un ejecutivo o del equipo";
+  $("#gEj").disabled = S.vista === "cargas" || S.vista === "directorio" || S.vista === "config"; $("#gEj").title = S.vista === "cargas" ? "Las cargas son de todo el equipo" : S.vista === "directorio" ? "Periodos y distritos es de todo el equipo" : "Ver todas las vistas de un ejecutivo o del equipo";
   $("#btnCel").hidden = S.ej === "todos";
-  $("#btnOjo").innerHTML = S.ver ? `${ICON.ojo} Ocultar datos` : `${ICON.ojoNo} Ver datos`;
-  $("#btnOjo").setAttribute("aria-pressed", String(S.ver)); $("#btnOjo").classList.toggle("cerrado", !S.ver);
-  $("#btnTema").innerHTML = temaActual() === "dark" ? `${ICON.sol} Claro` : `${ICON.luna} Oscuro`;
   if (S._mapa){ try { S._mapa.off(); S._mapa.stop && S._mapa.stop(); S._mapa.remove(); } catch(e){} S._mapa = null; }
   if (S._mapa2){ try { S._mapa2.off(); S._mapa2.stop && S._mapa2.stop(); S._mapa2.remove(); } catch(e){} S._mapa2 = null; }
   if (S._mapaUnico){ try { S._mapaUnico.off(); S._mapaUnico.stop && S._mapaUnico.stop(); S._mapaUnico.remove(); } catch(e){} S._mapaUnico = null; }
   const ae = document.activeElement, foco = ae && ae.id && c.contains(ae) ? { id:ae.id, s:ae.selectionStart, e:ae.selectionEnd } : null;
   const campos = {}; ["mSel","mNota","qTraza"].forEach(id => { const el = document.getElementById(id); if (el) campos[id] = el.value; });
+  // 02/12 (tiempo real): lo escrito en formularios (crear usuario, domicilio…) sobrevive a los repintados automáticos
+  c.querySelectorAll("form input[id]:not([type=checkbox]):not([type=file]), form textarea[id], form select[id]").forEach(el => { campos[el.id] = el.value; });
   const mismo = S._pinto && S._pinto.vista === S.vista && S._pinto.sel === S.sel && S._pinto.tab === S.tab;
   const scrolls = mismo ? [".tabla-wrap",".ficha .cuerpo",".lista",".contenido"].map(q => { const el = c.querySelector(q) || (q === ".contenido" ? c : null); return [q, el ? el.scrollTop : 0]; }) : [];
   // Las cargas son de todo el equipo: ahí no se filtra por ejecutivo
-  c.innerHTML = S.vista === "cargas" ? vistaCargas() : S.vista === "directorio" ? vistaDirectorio() : S.vista === "mapa" ? vistaMapaUnico() : conEj(() => S.vista === "miavance" ? vistaMiAvance() : S.vista === "seguimiento" ? conPeriodoElegido(vistaSeguimiento) : S.vista === "validacion" ? vistaValidacion() : S.vista === "cartera" ? vistaCartera() : S.vista === "equipo" ? equipoPeriodo() : S.vista === "resumen" ? conPeriodoElegido(vistaResumen) : S.vista === "tiempos" ? conPeriodoElegido(vistaTiempos) : S.vista === "reporte" ? conPeriodoElegido(vistaReporte) : S.vista === "auditoria" ? vistaAuditoria() : S.vista === "cierres" ? vistaCierres() : vistaIndicadores());
+  c.innerHTML = (S.vista === "equipo" || S.vista === "directorio" ? tabsEquipo() : "") + (S.vista === "config" ? vistaConfig() : S.vista === "hoy" ? conEj(vistaHoy) : S.vista === "cargas" ? vistaCargas() : S.vista === "directorio" ? vistaDirectorio() : S.vista === "mapa" ? vistaMapaUnico() : conEj(() => S.vista === "miavance" ? vistaMiAvance() : S.vista === "seguimiento" ? conPeriodoElegido(vistaSeguimiento) + ayudaCalculo("Casos para seguimiento: comercios cuya última visita fue sin contacto, «aún no decide» o quedaron en volver. Check-in: un seguimiento remoto por llamada, WhatsApp o correo.") : S.vista === "validacion" ? vistaValidacion() + ayudaCalculo("Comercios visitados: comercios distintos con al menos una visita no anulada, con ubicación GPS y registrada a tiempo. Las visitas sin GPS quedan en el historial pero no cuentan como comercio visitado.") : S.vista === "cartera" ? vistaCartera() : S.vista === "equipo" ? equipoPeriodo() : S.vista === "resumen" ? conPeriodoElegido(vistaResumen) : S.vista === "tiempos" ? conPeriodoElegido(vistaTiempos) : S.vista === "reporte" ? conPeriodoElegido(vistaReporte) : S.vista === "auditoria" ? vistaAuditoria() : S.vista === "cierres" ? vistaCierres() : vistaIndicadores()));
   Object.entries(campos).forEach(([id, v]) => { const el = document.getElementById(id); if (el && el.value !== v && !(id === "mSel" && ![...el.options].some(o => o.value === v))) el.value = v; });
   scrolls.forEach(([q, t]) => { const el = q === ".contenido" ? c : c.querySelector(q); if (el) el.scrollTop = t; });
   if (foco){ const el = document.getElementById(foco.id); if (el){ el.focus(); try { if (foco.s != null) el.setSelectionRange(foco.s, foco.e); } catch(e){} } }
@@ -488,7 +508,7 @@ function despuesDePintar(){ const el = document.getElementById("mapaVisita"); if
 function cascaron(){
   return `<div class="app">
   <aside class="rail">
-    <div class="marca">STRATIS</div>
+    <div class="marca logo"><img src="${LOGO}" alt="Stratis" width="132" height="32"></div>
     <div class="prod">CRM de campo<small>Escritorio · vista del analista</small></div>
     <nav class="nav" id="nav"></nav>
     <div class="pie" id="pieRail"></div>
@@ -500,15 +520,13 @@ function cascaron(){
         <button class="btn" id="btnModo" aria-pressed="false" title="Ver la pantalla como la ve un ejecutivo (solo para mirar)">Ver como ejecutivo</button>
         <select class="sel" id="gEj" aria-label="Ejecutivo"></select>
         <button class="btn" id="btnCel" title="Abrir su celular tal como lo ve él, solo para mirar" hidden>${ICON.cel} Ver su celular</button>
-        <button class="btn ojo" id="btnOjo" aria-pressed="false" title="Mostrar u ocultar montos, potenciales, volúmenes, celulares y correos"></button>
         <span class="vivo" id="vivo"><i></i><span id="vivoTxt"></span></span>
-        <button class="btn" data-refrescar title="Volver a leer la actividad">Actualizar</button>
-        <button class="btn" data-base-bbva title="Excel del periodo para enviar a BBVA: hojas Resumen y Base, modelo Gestión Stratis de 55 columnas (una fila por comercio de la base nueva; llave: Documento)">Base para BBVA</button>
+        <button class="btn p" data-base-bbva title="Excel del periodo para enviar a BBVA: hojas Resumen y Base, modelo Gestión Stratis de 55 columnas (una fila por comercio de la base nueva; llave: Documento)">Base para BBVA</button>
         <details class="opmenu" id="opmenu"><summary class="btn" aria-label="Más opciones" aria-haspopup="true" title="Más opciones">${ICON.mas}</summary>
           <div class="opmenu-menu">
             <button class="btn" id="btnPausa" title="Pausar la actualización automática">Pausar</button>
-            <button class="btn" id="btnTema" title="Cambiar entre tema claro y oscuro"></button>
             <button class="btn" data-nueva-clave title="Cambiar tu contraseña">Mi clave</button>
+            <button class="btn" data-vista="config" title="Claves de los ejecutivos">Configuración</button>
             <button class="btn" data-salir title="Cerrar sesión">${ICON.salir} Cerrar sesión</button>
             <div class="opmenu-pie">Leído a las <b id="ahora"></b></div>
           </div>
@@ -523,7 +541,7 @@ function cascaron(){
 }
 function vistaLogin(){
   return `<div class="login"><form class="caja" id="fLogin">
-    <div class="marca">STRATIS</div><h1>CRM de campo · escritorio</h1><p>La misma cuenta del celular. Solo entran el analista y el manager.</p>
+    <div class="marca logo"><img src="${LOGO}" alt="Stratis" width="132" height="32"></div><h1>CRM de campo · escritorio</h1><p>La misma cuenta del celular. Solo entran el analista y el manager.</p>
     <label for="lCorreo">Correo</label><input id="lCorreo" type="email" autocomplete="username" placeholder="nombre@mystratis.com" required>
     <label for="lClave">Contraseña</label><input id="lClave" type="password" autocomplete="current-password" required>
     <button class="btn p" type="submit" id="bEntrar">Entrar</button>
@@ -534,13 +552,13 @@ function vistaLogin(){
 // Nueva contraseña: al abrir el enlace de recuperación, o desde «Cambiar contraseña» con la sesión abierta. Solo cambia la clave del propio usuario.
 function vistaNuevaClave(){
   const n = S.nuevaClave, correo = S.sesion && S.sesion.user && S.sesion.user.email;
-  if (n.lista) return `<div class="login"><div class="caja"><div class="marca">STRATIS</div><h1>Tu contraseña nueva quedó guardada</h1><p>Desde ahora entras al CRM con tu correo${correo ? " <b>" + esc(correo) + "</b>" : ""} y esa contraseña.</p><button class="btn p" data-clave-seguir>Entrar al CRM</button></div></div>`;
-  return `<div class="login"><form class="caja" id="fClave"><div class="marca">STRATIS</div><h1>Crea tu contraseña nueva</h1><p>${correo ? "Para la cuenta <b>" + esc(correo) + "</b>. " : ""}Usa al menos 8 caracteres.</p>
+  if (n.lista) return `<div class="login"><div class="caja"><div class="marca logo"><img src="${LOGO}" alt="Stratis" width="132" height="32"></div><h1>Tu contraseña nueva quedó guardada</h1><p>Desde ahora entras al CRM con tu correo${correo ? " <b>" + esc(correo) + "</b>" : ""} y esa contraseña.</p><button class="btn p" data-clave-seguir>Entrar al CRM</button></div></div>`;
+  return `<div class="login"><form class="caja" id="fClave"><div class="marca logo"><img src="${LOGO}" alt="Stratis" width="132" height="32"></div><h1>Crea tu contraseña nueva</h1><p>${correo ? "Para la cuenta <b>" + esc(correo) + "</b>. " : ""}Usa al menos 8 caracteres.</p>
     <label for="cClave1">Contraseña nueva</label><input id="cClave1" type="password" autocomplete="new-password" required>
     <label for="cClave2">Repite la contraseña</label><input id="cClave2" type="password" autocomplete="new-password" required>
     ${n.error ? `<div class="aviso mal err" role="alert">${esc(n.error)}</div>` : ""}
     <button class="btn p" type="submit" id="bClave" ${n.enviando ? "disabled" : ""}>${n.enviando ? "Guardando…" : "Guardar contraseña"}</button>
-    ${S.sesion && S.yo ? `<button class="btn" type="button" data-clave-cancelar style="margin-top:8px">Cancelar</button>` : ""}</form></div>`;
+    ${S.sesion && S.yo ? `<button class="btn" type="button" data-clave-cancelar style="margin-top:8px">Cancelar</button>` : `<button class="btn" type="button" data-clave-salir style="margin-top:8px;background:none;border:0;color:var(--azul-txt);font-weight:600;padding:4px 0">Volver al ingreso</button>`}</form></div>`;
 }
 
 /* =========================================================================
@@ -587,12 +605,12 @@ function vistaValidacion(){
     .filter(x => x.t).sort((a, b) => b.p - a.p || b.n - a.n);
   const nRev = activas.filter(esRev).length, eje = S.modo === "eje";
   return `${eje ? "" : panelRetenidas()}
-  <div class="resumen">
+  <div class="resumen act-chips">
     <div class="tile"><div class="k">Visitas hoy</div><div class="v num">${hoy.length}</div><div class="d">${S.ejecutivos.map(e => `${esc(e.ini)} ${hoy.filter(v => v.correo === e.correo).length}`).join(" · ") || "sin ejecutivos"}</div></div>
-    <div class="tile ${obs.length ? "warn" : ""}"><div class="k">Observadas</div><div class="v num">${obs.length}</div><div class="d">el ejecutivo las ve «en revisión»</div></div>
-    <div class="tile ${sinGps ? "bad" : "ok"}"><div class="k">Sin GPS hoy</div><div class="v num">${sinGps}</div><div class="d">sin ubicación no cuentan como visita</div></div>
-    <div class="tile ${nRev ? "warn" : ""}" title="Visitas con «Zona insegura» u «Otro motivo» sobre todas las visitas no anuladas del periodo de cada ejecutivo, incluidas las sin GPS o fuera de plazo (no es la misma base que «Comercios visitados»). Cuentan como visita; solo es para revisar el comentario."><div class="k">Zona insegura u otro motivo</div><div class="v num">${nRev}</div><div class="d">${porEj.map(x => `${esc(x.e.ini)} ${x.p} %`).join(" · ") || "sin visitas"}</div></div>
-    ${eje ? "" : `<div class="tile ${pedidos ? "warn" : ""}"><div class="k">Pedidos de anulación</div><div class="v num">${pedidos}</div><div class="d">esperan tu decisión</div></div>`}
+    <div class="tile ${obs.length ? "warn" : ""}"><div class="k">Observadas</div><div class="v num">${obs.length}</div><div class="d"></div></div>
+    <div class="tile ${sinGps ? "bad" : "ok"}"><div class="k">Sin GPS hoy</div><div class="v num">${sinGps}</div><div class="d"></div></div>
+    <div class="tile con-d ${nRev ? "warn" : ""}" title="Visitas con «Zona insegura» u «Otro motivo» sobre todas las visitas no anuladas del periodo de cada ejecutivo, incluidas las sin GPS o fuera de plazo (no es la misma base que «Comercios visitados»). Cuentan como visita; solo es para revisar el comentario."><div class="k">Zona insegura u otro motivo</div><div class="v num">${nRev}</div><div class="d">${porEj.map(x => `${esc(x.e.ini)} ${x.p} %`).join(" · ") || "sin visitas"}</div></div>
+    ${eje ? "" : `<div class="tile ${pedidos ? "warn" : ""}"><div class="k">Pedidos de anulación</div><div class="v num">${pedidos}</div><div class="d"></div></div>`}
     <div class="tile acc"><div class="k">Comercios visitados</div><div class="v num">${comerciosVis}<small> / ${metaEq}</small></div><div class="d">${cuentan} visitas en el periodo · ${validas} validadas${notaAnterior(S.act)}</div></div>
   </div>
   <div class="split">
@@ -621,7 +639,7 @@ function vistaValidacion(){
         </tr>`; }).join("")}
       </tbody></table>${lista.length > 400 ? `<div class="ver-mas">Se muestran 400 de ${lista.length}. Afina el filtro.</div>` : ""}` : `<div class="vacio">No hay visitas con ese filtro.${S.filtro === "pend" ? " La cola está al día." : ""}</div>`}
       </div>
-      <div class="atajos">${eje ? "<kbd>↑</kbd> <kbd>↓</kbd> moverse entre visitas" : "<kbd>↑</kbd> <kbd>↓</kbd> moverse · <kbd>V</kbd> validar · <kbd>O</kbd> observar · <kbd>A</kbd> anular · <kbd>Esc</kbd> cancelar"}</div>
+
     </div>
     ${sel ? ficha(sel) : `<div class="panel ficha"><div class="vacio">Elige una visita para verla completa.</div></div>`}
   </div>`;
@@ -713,29 +731,28 @@ function ficha(v){
       ${revisarMarcacion(v) && k !== "anu" ? `<div class="aviso warn"><b>Revisar marcación</b>: ${esc(revisarMarcacion(v))}. Lee el comentario; si no calza con lo marcado, obsérvala para que el ejecutivo la corrija.</div>` : ""}
       ${k === "pend" && v.validacion_nota ? `<div class="aviso">${esc(v.validacion_nota)}</div>` : ""}
       ${v.fuera_plazo && k !== "anu" ? `<div class="aviso mal"><b>Fuera de plazo</b>: la visita es del ${fISO(iso(v.visitado_en))} y llegó el ${ddhh(v.recibido_en)}; tenía hasta el ${fISO(v.plazo_hasta)}. Queda en el historial pero <b>no cuenta</b> como comercio visitado ni abre reactivación, aunque la valides.</div>` : ""}
-      <div>
-        <h3>La visita</h3>
+      <section class="blq"><h3 class="blq-t"><i>1</i>Qué pasó</h3>
+        <div class="blq-frase">${esc(comoFue(v)[0])}<small>${esc(comoFue(v)[1])}</small></div>
         <div class="hechos">
           <div><small>Ejecutivo</small><b><span class="ej">${AVATAR(e)}${esc(e.nombre)}</span></b></div>
           <div><small>Hora declarada · recibida</small><b class="num">${hh(v.visitado_en)} · ${iso(v.recibido_en) !== iso(v.visitado_en) ? fISO(iso(v.recibido_en)) + " " : ""}${hh(v.recibido_en)}${lag > 0 ? ` <span style="color:var(--muted);font-weight:400">(+${lag} min)</span>` : ""}</b></div>
           <div><small>Plazo para registrarla</small><b style="color:${v.fuera_plazo ? "var(--rojo-txt)" : "inherit"}">${v.plazo_hasta ? "hasta el " + fISO(v.plazo_hasta) + (v.fuera_plazo ? " · llegó fuera de plazo" : " · llegó a tiempo") : "—"}</b></div>
-          <div><small>Cómo fue la visita</small><b>${esc(comoFue(v)[0])}</b></div>
-          <div><small>Detalle</small><b>${esc(comoFue(v)[1])}</b></div>
-          <div><small>Cómo queda en la base de BBVA</small><b style="font-weight:500">Con_Quien ${esc(v.con)} · Que_Paso ${esc(v.que)}${v.motivo ? " · " + esc(v.motivo) : ""}${v.decision ? " · " + esc(v.decision) : ""}</b></div>
           <div><small>¿La dirección de la base es correcta?</small><b style="color:${v.direccion_ok === false ? "var(--rojo-txt)" : v.direccion_ok === true ? "var(--verde-txt)" : "inherit"}">${v.direccion_ok === true ? "Sí, según el ejecutivo" : v.direccion_ok === false ? "No, según el ejecutivo" : "No se preguntó (registro anterior al 24/09)"}</b></div>
           ${v.direccion_ok === false ? `<div><small>¿Ubicó el comercio?</small><b style="color:${v.comercio_ubicado === true ? "var(--verde-txt)" : v.comercio_ubicado === false ? "var(--rojo-txt)" : "inherit"}">${v.comercio_ubicado === true ? "Sí, en otra dirección" : v.comercio_ubicado === false ? "No lo encontró" : "No se preguntó (registro anterior al 25/09)"}</b></div>` : ""}
           
         </div>
-      </div>
-      <div><h3>Comentario del ejecutivo</h3><div class="coment">${esc(v.comentario) || "<i>sin comentario</i>"}${v.editado_en ? `<div class="ed">Corregido el ${ddhh(v.editado_en)}. El texto anterior está en la bitácora.</div>` : ""}</div>
+        <h3 style="margin-top:12px">Comentario del ejecutivo</h3><div class="coment">${esc(v.comentario) || "<i>sin comentario</i>"}${v.editado_en ? `<div class="ed">Corregido el ${ddhh(v.editado_en)}. El texto anterior está en la bitácora.</div>` : ""}</div>
         ${v.ia_propuesta ? `<div class="fb-crit">Dictado y prellenado con IA${v.ia_propuesta.modelo ? " (" + esc(v.ia_propuesta.modelo) + ")" : ""}; el ejecutivo revisó antes de guardar.${iaDistinto(v) ? " Cambió: " + esc(iaDistinto(v)) + "." : " Guardó lo que propuso la IA."}</div>` : ""}
-        ${v.comentario_voz && v.comentario_voz.trim() !== (v.comentario || "").trim() ? `<div class="coment" style="margin-top:8px"><small class="muted" style="display:block;font-size:11px;margin-bottom:2px">Dictado original</small>${esc(v.comentario_voz)}</div>` : ""}</div>
-      <div><h3>Feedback de la visita</h3>${fichaFeedback(v)}</div>
-      <div><h3>Ubicación · ${sn.length ? `${sn.length} señal${sn.length>1?"es":""}` : "sin señales"}</h3>
+        ${v.comentario_voz && v.comentario_voz.trim() !== (v.comentario || "").trim() ? `<div class="coment" style="margin-top:8px"><small class="muted" style="display:block;font-size:11px;margin-bottom:2px">Dictado original</small>${esc(v.comentario_voz)}</div>` : ""}
+      </section>
+      <section class="blq"><h3 class="blq-t"><i>2</i>Evidencia · ${sn.length ? `${sn.length} señal${sn.length>1?"es":""} · solo avisan` : "sin señales"}</h3>
         ${sn.length ? `<div style="margin-bottom:8px">${sn.map(([k2,t]) => `<span class="senal ${k2}">${esc(t)}</span>`).join("")}</div>` : ""}
-        ${mapa(v)}${S.modo !== "eje" ? fichaEvidencia(v) : ""}</div>
-      ${prev.length ? `<div><h3>Otras visitas a este comercio en el periodo</h3><div class="hist">${prev.map(p => `<div><span class="num">${ddhh(p.visitado_en)} · ${esc(nombreCorto(ejDe(p.correo).nombre))}</span><span>${esc(comoFue(p)[0])} · ${esc(comoFue(p)[1])}</span>${pill(p)}</div>`).join("")}</div></div>` : ""}
-      <div><h3>Bitácora</h3>${lineaTiempo(v)}</div>
+        ${mapa(v)}${S.modo !== "eje" ? fichaEvidencia(v) : ""}</section>
+      <section class="blq"><h3 class="blq-t"><i>3</i>Cómo va a BBVA</h3>
+        <div class="hechos"><div style="grid-column:1/-1"><small>Cómo queda en la base de BBVA</small><b style="font-weight:500">Con_Quien ${esc(v.con)} · Que_Paso ${esc(v.que)}${v.motivo ? " · " + esc(v.motivo) : ""}${v.decision ? " · " + esc(v.decision) : ""}</b></div></div>
+        <h3 style="margin-top:12px">Feedback de la visita</h3>${fichaFeedback(v)}</section>
+      ${prev.length ? `<div class="blq-h"><h3>Otras visitas a este comercio en el periodo</h3><div class="hist">${prev.map(p => `<div><span class="num">${ddhh(p.visitado_en)} · ${esc(nombreCorto(ejDe(p.correo).nombre))}</span><span>${esc(comoFue(p)[0])} · ${esc(comoFue(p)[1])}</span>${pill(p)}</div>`).join("")}</div></div>` : ""}
+      <div class="blq-h"><h3>Bitácora</h3>${lineaTiempo(v)}</div>
     </div>
     <div class="motivo ${S.accion && S.modo !== "eje" ? "on" : ""}" id="motivo">
       ${S.modo !== "eje" && S.accion === "obs" ? `<label for="mSel">Motivo de la observación (el ejecutivo lo ve en su celular)</label><select id="mSel">${OBS_MOTIVOS.map(m=>`<option>${m}</option>`).join("")}</select><label for="mNota">Nota para el ejecutivo</label><textarea id="mNota" rows="2" placeholder="Qué debe corregir o confirmar"></textarea><div class="fila"><button class="btn" data-cancelar>Cancelar</button><button class="btn a" data-confirmar="obs">Observar</button></div>` : ""}
@@ -834,9 +851,9 @@ function alertasDomicilio(){
   out.descartadas = descartadas; return out;
 }
 /* -------------------------------------------------------------------------
-   Control de evidencia (01/12, pedido de Jose: «algo como lo que hace Pokémon GO»).
-   Del juego se toma: el chequeo de viaje entre dos registros seguidos (tabla de enfriamiento: cuánto tiempo hace falta para recorrer esa distancia),
-   la «señal GPS débil» y las faltas acumuladas por jugador. A diferencia del juego, aquí NADA bloquea, descuenta ni descarta una visita
+   Control de evidencia (01/12, pedido de Jose).
+   Revisa el chequeo de viaje entre dos registros seguidos (cuánto tiempo hace falta para recorrer esa distancia),
+   la «señal GPS débil» y las faltas acumuladas por ejecutivo. NADA bloquea, descuenta ni descarta una visita
    (regla n.º 1): solo se avisa a Jose, que decide. El ejecutivo no ve este control.
    ------------------------------------------------------------------------- */
 const EVI = { velMax:60, velAlta:35, minViaje:1000, precDebil:60, precBuena:30, repMin:10, repPct:40 };
@@ -858,7 +875,7 @@ const viajes = () => cacheAct("viajes", () => {
   return out;
 });
 const mismoPuntoPorVisita = () => cacheAct("mismo", () => { const o = {}; alertasMismoPunto().forEach(g => g.visitas.forEach(v => { o[v.id] = g; })); return o; });
-// Cada chequeo: [estado ok|warn|mal|info, título, detalle, falta]. «Falta» es lo que en el juego sería un strike: un indicio de no haber estado ahí.
+// Cada chequeo: [estado ok|warn|mal|info, título, detalle, falta]. «Falta» es un indicio de no haber estado ahí; solo avisa.
 function evidencia(v){ const memo = cacheAct("evi", () => new Map()); if (!memo.has(v.id)) memo.set(v.id, calcEvidencia(v)); return memo.get(v.id); }
 function calcEvidencia(v){
   const ch = [], r = puntoRef(v), p = Number(v.precision_m);
@@ -910,10 +927,10 @@ function panelEvidencia(){
     return { e, n:t.length, f:cnt("fuerte"), no:cnt("normal"), d:cnt("debil"), s:cnt("sin"), imp:t.filter(v => (viajes()[v.id] || {}).nivel === "imposible").length,
       mp:t.filter(v => ev.get(v.id).ch.some(c => c[1] === "Mismo punto" && c[3])).length, deb:gps.filter(v => Number(v.precision_m) > EVI.precDebil).length, pr, dias }; }).filter(f => f.n);
   const L = vs.filter(v => ev.get(v.id).falta).sort((a, b) => D(b.visitado_en) - D(a.visitado_en));
-  return `<div class="panel" style="margin-bottom:16px"><div class="barra"><b>Control de evidencia</b><span class="lbl">como el chequeo de viaje de Pokémon GO, pero aquí nada se bloquea ni se descuenta: solo avisa · el ejecutivo no lo ve</span></div>
+  return `<div class="panel" style="margin-bottom:16px"><div class="barra"><span class="lbl">chequeo de viaje entre visitas, señal GPS y faltas · solo avisa: ninguna visita se bloquea ni se descuenta · el ejecutivo no lo ve</span></div>
     <div class="tabla-wrap"><table class="datos"><thead><tr><th>Ejecutivo</th><th class="n">Visitas</th><th class="n">Fuerte</th><th class="n">Normal</th><th class="n">Débil</th><th class="n">Sin referencia</th><th class="n">Viaje imposible</th><th class="n">Mismo punto</th><th class="n">Señal débil</th><th class="n">Precisión repetida</th><th class="n">Días con falta</th><th>Nivel</th></tr></thead>
     <tbody>${filas.map(f => { const [nt, nc] = FALTA_NIVEL(f.dias); return `<tr><td><span class="ej">${AVATAR(f.e)}${esc(f.e.nombre)}</span></td><td class="n num">${f.n}</td><td class="n num">${f.f}</td><td class="n num">${f.no}</td><td class="n num ${f.d ? "mal" : ""}">${f.d}</td><td class="n num">${f.s}</td><td class="n num ${f.imp ? "mal" : ""}">${f.imp}</td><td class="n num ${f.mp ? "mal" : ""}">${f.mp}</td><td class="n num">${f.deb}</td><td class="n num" title="La precisión que más se repite y en qué parte de sus visitas con GPS">${f.pr.m == null ? "—" : `${f.pr.alerta ? `<span class="senal">±${f.pr.m} m · ${f.pr.pct} %</span>` : `±${f.pr.m} m · ${f.pr.pct} %`}`}</td><td class="n num">${f.dias}</td><td><span class="evi ${nc}">${nt}</span></td></tr>`; }).join("") || `<tr><td colspan="12" class="muted">Sin visitas en el periodo.</td></tr>`}</tbody></table></div>
-    <div class="barra" style="border-top:1px solid var(--linea)"><b>Visitas con falta</b><span class="lbl">toca una para verla en el mapa · ${L.length}</span></div>
+    <div class="barra" style="border-top:1px solid var(--linea)"><b>Visitas con falta</b><span class="lbl num">${L.length}</span></div>
     <div class="eq-dias"><table class="datos"><thead><tr><th>Cuándo</th><th>Comercio</th><th>Por qué</th></tr></thead><tbody>${L.slice(0, 200).map(v => `<tr class="mu-f ${S.muSel && S.muSel.t === "v" && S.muSel.id === v.id ? "on" : ""}" data-mu-v="${esc(v.id)}" tabindex="0"><td>${fISO(iso(v.visitado_en))} ${hh(v.visitado_en)}<div>${esc(nombreCorto(ejDe(v.correo).nombre))}</div></td><td><b>${esc(v.comercio)}</b></td><td>${ev.get(v.id).ch.filter(c => c[3]).map(c => `<b>${esc(c[1])}</b>: ${esc(c[2])}`).join("<br>")}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">Ninguna en el periodo.</td></tr>`}</tbody></table></div>
     <details class="ayuda"><summary>Cómo se calcula</summary><div class="ayuda-txt">Evidencia por visita: <b>Fuerte</b> = GPS con ±${EVI.precBuena} m o menos, a ${REGLA.cerca} m o menos de un punto confiable del comercio y sin otros avisos. <b>Normal</b> = algo para mirar (distancia de ${REGLA.cerca} a ${REGLA.lejos} m, punto aproximado, hora fuera de jornada, llegada tardía, reloj adelantado, mismo punto que un local vecino). <b>Débil</b> = al menos un chequeo en rojo. <b>Sin referencia</b> = sin GPS o comercio sin un punto propio con qué comparar (por ejemplo, el que solo tiene el GPS de una visita). Dirección errada: la distancia no se juzga. <b>Viaje imposible</b> = más de ${mDist(EVI.minViaje)} entre dos visitas seguidas del mismo día a más de ${EVI.velMax} km/h, descontando la precisión de ambos GPS (la «tabla de enfriamiento»: a ${EVI.velMax} km/h, 5 km piden ${minNecesarios(5000)} min y 10 km piden ${minNecesarios(10000)} min). <b>Falta</b> = un indicio de no haber estado en el comercio: viaje imposible (se marca en la segunda visita, pero la corrida puede ser la anterior), más de ${REGLA.lejos} m de un punto confiable o el mismo punto que otro comercio estando a más de ${REGLA.lejos} m de un punto confiable del suyo. La señal débil y el reloj adelantado avisan, pero no son falta. <b>Nivel</b> por días con falta en el periodo: 0 sin faltas · 1 aviso · 2 conversar · 3 o más verificar por llamada al comercio. <b>Precisión repetida</b>: la precisión que más se repite; se resalta si pasa del ${EVI.repPct} % con ${EVI.repMin} visitas o más. Al aire libre muchos teléfonos marcan ±2 a 5 m, así que sola no prueba nada. Un navegador no puede saber si el teléfono usa una app de ubicación falsa: estos chequeos detectan sus huellas, no la app.</div></details></div>`;
 }
@@ -923,7 +940,7 @@ function panelValidacion(){
     return { e, reg:t.length, val:t.filter(v => estadoDe(v) === "val").length, pend:t.filter(v => estadoDe(v) === "pend").length, obs:t.filter(v => estadoDe(v) === "obs").length,
       anu:t.filter(v => v.estado_anul === "anulada").length, tarde:t.filter(v => v.fuera_plazo).length, pedidas:t.filter(v => v.estado_anul === "pendiente").length }; });
   const sum = k => por.reduce((a, f) => a + f[k], 0), anul = S.act.filter(v => v.estado_anul === "anulada").sort((a, b) => D(b.visitado_en) - D(a.visitado_en));
-  return `<div class="panel" style="margin-bottom:16px"><div class="barra"><b>Validación, plazo y anulaciones</b><span class="lbl">las visitas se validan solas: las señales avisan, no bloquean · solo se rechaza por seguridad, por el plazo o por un error de captura evidente</span></div>
+  return `<div class="panel" style="margin-bottom:16px"><div class="barra"><b>Validación, plazo y anulaciones</b></div>
     <table class="datos"><thead><tr><th>Ejecutivo</th><th class="n">Registradas</th><th class="n">Validadas</th><th class="n">Por validar</th><th class="n">Observadas</th><th class="n">Anuladas</th><th class="n">Anulación pedida</th><th class="n">Fuera de plazo</th></tr></thead>
     <tbody>${por.map(f => `<tr><td><span class="ej">${AVATAR(f.e)}${esc(f.e.nombre)}</span></td><td class="n num">${f.reg}</td><td class="n num">${f.val}</td><td class="n num">${f.pend}</td><td class="n num">${f.obs}</td><td class="n num">${f.anu}</td><td class="n num">${f.pedidas}</td><td class="n num ${f.tarde ? "mal" : ""}">${f.tarde}</td></tr>`).join("")}
     <tr class="total"><td><b>Equipo</b></td><td class="n num">${sum("reg")}</td><td class="n num">${sum("val")}</td><td class="n num">${sum("pend")}</td><td class="n num">${sum("obs")}</td><td class="n num">${sum("anu")}</td><td class="n num">${sum("pedidas")}</td><td class="n num">${sum("tarde")}</td></tr></tbody></table>
@@ -931,7 +948,7 @@ function panelValidacion(){
 }
 function panelDomicilios(){
   const L = S.domicilios || [];
-  return `<div class="panel" style="margin-bottom:16px"><div class="barra"><b>Domicilios de referencia</b><span class="lbl">dato restringido: lo ven solo quienes tienen acceso al escritorio, nunca los ejecutivos · sirve para la alerta «en el domicilio»</span></div>
+  return `<div class="panel" style="margin-bottom:16px"><div class="barra"><b>Domicilios de referencia</b><span class="lbl">solo escritorio</span></div>
     ${S.domErr ? `<div class="vacio">Todavía no están habilitados (${esc(S.domErr)}).</div>` : `<table class="datos"><thead><tr><th>Ejecutivo</th><th>Etiqueta</th><th>Punto</th><th>Exactitud</th><th>Nota</th><th></th></tr></thead><tbody>${L.map(d => `<tr><td>${esc(d.ejecutivo)}</td><td>${esc(d.etiqueta || "—")}</td><td><a href="${gmaps(d.lat, d.lng)}" target="_blank" rel="noopener">${d.lat.toFixed(5)}, ${d.lng.toFixed(5)} ↗</a></td><td>${esc(d.exactitud)}</td><td>${esc(d.nota || "")}</td><td class="n"><button class="btn q" data-dom-borrar="${d.id}">Borrar</button></td></tr>`).join("") || `<tr><td colspan="6" class="muted">Todavía no hay domicilios de referencia.</td></tr>`}</tbody></table>
     <div class="dom-form"><select id="domEj" aria-label="Ejecutivo">${(S.muTodos || S.ejecutivos).map(e => `<option value="${esc(e.correo)}">${esc(e.nombre)}</option>`).join("")}</select>
       <input id="domEt" placeholder="Etiqueta (opcional)" aria-label="Etiqueta"><input id="domLat" placeholder="Latitud, ej. -12.0931" aria-label="Latitud" inputmode="decimal"><input id="domLng" placeholder="Longitud, ej. -77.0465" aria-label="Longitud" inputmode="decimal">
@@ -951,7 +968,7 @@ async function guardarDomicilio(){
   toast("Domicilio guardado."); S.domicilios = null; cargarDomicilios(true);
 }
 async function borrarDomicilio(id){
-  if (!confirm("¿Borrar este domicilio de referencia? Quedará anotado quién y cuándo.")) return;
+  if (await dialogo({ titulo:"¿Borrar este domicilio de referencia?", texto:"Quedará anotado quién lo borró y cuándo.", ok:"Borrar", peligro:true }) === null) return;
   const { error } = await sb.rpc("v2_borrar_domicilio", { p_id:Number(id) });
   if (error){ toast(error.message); return; }
   toast("Domicilio borrado."); S.domicilios = null; cargarDomicilios(true);
@@ -1011,14 +1028,14 @@ function vistaDirectorio(){
     ${tile("Cobertura", pc(T.cob), `${T.vis} de ${T.asig} comercios asignados visitados${enCurso ? " · periodo en curso" : ""}`, "acc")}
     ${tile("Contacto", pc(T.pcon), `${T.con} de ${T.reg} visitas hablaron con el comercio${Ta ? " · " + pts(T.pcon, Ta.pcon) : ""}`)}
     ${tile("Dirección errada", pc(T.perr), `${T.err} de ${T.reg} visitas no ubicaron el comercio${Ta ? " · " + pts(T.perr, Ta.perr) : ""}`)}
-    ${tile("Reactivados BBVA", cerrado ? numPE(rea) : "—", cerrado ? "reportados por BBVA al cierre del periodo" : "los informa BBVA: se conoce al cierre del periodo")}
+    ${tile("Reactivados BBVA", cerrado ? numPE(rea) : "—", cerrado ? "reportados por BBVA al cierre del periodo" : "sin corte de BBVA")}
   </div>`;
   const ejs = S.ejecutivos.map(e => ({ e, t:statsDir(d, e.correo), c:ci.find(r => r.correo === e.correo) }));
   // línea vertical: lo esperado a hoy según la meta diaria (solo en el periodo en curso). Esperado = meta acumulada hasta hoy ÷ comercios asignados, tope 100 %.
   const Hd = enCurso ? habiles() : null, metaE = (S.avance && S.avance[0] && S.avance[0].meta_visitas) || 160;
   const esperado = t => Hd && Hd.total && t && t.asig ? Math.min(1, (metaE * (Hd.hastaHoy || 0) / Hd.total) / t.asig) : null;
   const barra = (x, t) => { const e = t ? esperado(t) : null; return `<div class="barrita"><i style="width:${Math.round((x || 0) * 100)}%"></i>${e != null ? `<b class="esp" style="left:${Math.round(e * 100)}%" title="Esperado a hoy: ${Math.round(e * 100)} %"></b>` : ""}</div>`; };
-  const tEj = `<div class="panel" style="margin-bottom:16px"><div class="barra"><b>Efectividad por ejecutivo</b><span class="lbl">medidas de gestión de cada ejecutivo${enCurso ? " · la línea vertical marca lo esperado a hoy según la meta diaria" : ""} · los reactivados y el incentivo solo existen en periodos cerrados</span></div>
+  const tEj = `<div class="panel" style="margin-bottom:16px"><div class="barra"><b>Efectividad por ejecutivo</b>${enCurso ? `<span class="lbl">raya = esperado a hoy</span>` : ""}</div>
     <table class="datos"><thead><tr><th>Ejecutivo</th><th class="n">Asignados</th><th class="n">Visitados</th><th class="n">Cobertura</th><th class="n">Contacto</th><th class="n">Dirección errada</th><th class="n">Reactivados</th><th class="n">Incentivo</th></tr></thead>
     <tbody>${ejs.map(({ e, t, c }) => `<tr><td><span class="ej">${AVATAR(e)}${esc(e.nombre)}</span></td><td class="n num">${t.asig}</td><td class="n num">${t.vis}</td>
       <td class="n num">${pc(t.cob)}${barra(t.cob, t)}</td><td class="n num">${pc(t.pcon)}${barra(t.pcon)}</td><td class="n num">${pc(t.perr)}${barra(t.perr)}</td>
@@ -1031,7 +1048,7 @@ function vistaDirectorio(){
   const todos = Object.entries(m).sort((a, b) => b[1].asig - a[1].asig), ds = todos.filter(([k, o]) => o.asig >= 10 && k !== "Sin distrito").slice(0, 12);
   const resto = todos.filter(x => !ds.includes(x)).reduce((r, [, o]) => { r.asig += o.asig; r.reg += o.reg; r.con += o.con; r.err += o.err; o.vis.forEach(c => r.vis.add(c)); return r; }, { asig:0, vis:new Set(), reg:0, con:0, err:0 });
   if (resto.asig || resto.reg) ds.push(["Otros distritos y sin distrito", resto]);
-  const tDis = `<div class="panel"><div class="barra"><b>Distritos con más comercios asignados</b><span class="lbl">los 12 mayores (10 comercios o más) y el resto sumado en la última fila · el mapa de distritos tiene el detalle de cada uno</span></div>
+  const tDis = `<div class="panel"><div class="barra"><b>Distritos con más comercios asignados</b></div>
     <table class="datos"><thead><tr><th>Distrito</th><th class="n">Asignados</th><th class="n">Visitados</th><th class="n">Cobertura</th><th class="n">Contacto</th><th class="n">Dirección errada</th></tr></thead>
     <tbody>${ds.map(([k, o]) => `<tr><td><b>${esc(k)}</b></td><td class="n num">${o.asig}</td><td class="n num">${o.vis.size}</td><td class="n num">${pc(o.asig ? o.vis.size / o.asig : null)}${barra(o.asig ? o.vis.size / o.asig : 0)}</td>
       <td class="n num">${pc(o.reg ? o.con / o.reg : null)}</td><td class="n num">${pc(o.reg ? o.err / o.reg : null)}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">Sin comercios asignados.</td></tr>`}</tbody></table></div>`;
@@ -1078,7 +1095,7 @@ function vistaResumen(){
   const segPanel = `<div class="panel" style="margin-bottom:16px"><div class="barra"><b>Seguimiento remoto del periodo</b><span class="lbl">${sgL.length} contacto${sgL.length === 1 ? "" : "s"} por llamada, WhatsApp o correo a comercios sin contacto en la visita · no cambia la visita ni el bono</span></div>
     <div class="eq-dias"><table class="datos"><thead><tr><th>Cuándo</th><th>Ejecutivo</th><th>Comercio</th><th>Canal</th><th>Qué respondió</th></tr></thead><tbody>${sgL.map(r => { const c = S.baseMap[r.customer_id] || {}, ej = ejDe(r.correo);
       return `<tr><td>${fISO(iso(r.hecho_en))} ${hh(r.hecho_en)}</td><td><span class="ej">${AVATAR(ej)}${esc(nombreCorto(ej.nombre))}</span></td><td><b>${esc(c.nombre_comercial || c.razon_social || r.customer_id)}</b></td><td>${esc(r.canal)}</td><td>${esc(r.resultado)}${r.nota ? `<small class="muted" style="display:block">${esc(r.nota)}</small>` : ""}</td></tr>`; }).join("") || `<tr><td colspan="5" class="muted">${S.segs && S.segs[perId] === null ? "Leyendo…" : "Todavía no hay seguimientos remotos en el periodo."}</td></tr>`}</tbody></table></div></div>`;
-  return `<div class="panel" style="margin-bottom:16px"><div class="barra"><b>Gestión del equipo${S.periodo ? " · " + esc(pNom(S.periodo)) : ""}</b><span class="lbl">cada cifra sale de las visitas con GPS del CRM</span></div><div style="padding:10px">${kp}</div></div>
+  return `<div class="panel" style="margin-bottom:16px"><div class="barra"><b>Gestión del equipo${S.periodo ? " · " + esc(pNom(S.periodo)) : ""}</b></div><div style="padding:10px">${kp}</div></div>
   <div class="panel" style="margin-bottom:16px"><div class="barra"><b>Gestión por ejecutivo</b></div><table class="datos"><thead><tr><th>Ejecutivo</th><th class="n">Asignados</th><th class="n">Visitados únicos</th><th class="n">Visitas</th><th class="n">Con contacto</th><th>Avance de comercios nuevos contra lo esperado</th><th class="n">Reactivados BBVA</th></tr></thead><tbody>${filas}</tbody></table></div>
   ${segPanel}
   ${S.periodo && hoy >= S.periodo.ini && hoy <= S.periodo.fin ? `<div class="panel"><div class="barra"><b>Hoy · ${fISO(hoy)}</b></div><div style="padding:10px"><div class="resumen">${tile(hoyN, "visitas registradas hoy")}</div><div class="muted" style="font-size:12px;margin-top:8px">El incentivo y los reactivados de cada periodo están en Cierres.</div></div></div>` : ""}`;
@@ -1086,7 +1103,7 @@ function vistaResumen(){
 function vistaTiempos(){
   const tab = S.tTab || "dia", dia = S.tDia || hoyISO();
   const tabs = [["dia", "Resumen diario"], ["acum", "Acumulado del periodo"], ["rangos", "Rangos horarios"], ["det", "Detalle de registros"]];
-  const ctl = `<div class="panel" style="margin-bottom:16px"><div class="barra"><b>Consulta de tiempos</b></div><div style="padding:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span class="tm-dia"><button class="btn" data-tdia-mas="-1" aria-label="Día anterior" title="Día anterior">‹</button><input type="date" id="tDia" value="${esc(dia)}" aria-label="Día"><button class="btn" data-tdia-mas="1" aria-label="Día siguiente" title="Día siguiente">›</button></span><div class="chips" role="group" aria-label="Vista de tiempos" style="margin:0">${tabs.map(([k, t]) => `<button class="chip ${tab === k ? "on" : ""}" data-ttab="${k}" aria-pressed="${tab === k}">${t}</button>`).join("")}</div></div></div>`;
+  const ctl = `<div class="panel" style="margin-bottom:16px"><div style="padding:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span class="tm-dia"><button class="btn" data-tdia-mas="-1" aria-label="Día anterior" title="Día anterior">‹</button><input type="date" id="tDia" value="${esc(dia)}" aria-label="Día"><button class="btn" data-tdia-mas="1" aria-label="Día siguiente" title="Día siguiente">›</button></span><div class="chips" role="group" aria-label="Vista de tiempos" style="margin:0">${tabs.map(([k, t]) => `<button class="chip ${tab === k ? "on" : ""}" data-ttab="${k}" aria-pressed="${tab === k}">${t}</button>`).join("")}</div></div></div>`;
   const vs = vivas().filter(v => tab === "acum" || tab === "rangos" ? true : iso(v.visitado_en) === dia);
   const hs = vs.map(v => Math.floor(horaMin(v) / 60)), horas = []; for (let h = Math.min(8, ...hs); h <= Math.max(21, ...hs); h++) horas.push(h);   // 8 a 22 h; si hay visitas fuera de ese rango, se amplía para que el total cuadre
   let cuerpo;
@@ -1095,7 +1112,7 @@ function vistaTiempos(){
       return { e, por, n, pico, activas:por.filter(x => x).length }; });
     const max = Math.max(1, ...filas.flatMap(f => f.por)), colH = horas.map((h, i) => filas.reduce((s, f) => s + f.por[i], 0));
     const tabla = `<div class="panel"><div class="barra"><b>Visitas por hora · ${tab === "dia" ? fISO(dia) : "todo el periodo"}</b><span class="lbl">cada celda cuenta las visitas de esa hora (8–9, 9–10…) · más oscuro = más visitas</span></div>
-      <div class="eq-dias"><table class="datos tiempos"><thead><tr><th>Ejecutivo</th>${horas.map(h => `<th class="n">${h}–${h + 1}</th>`).join("")}<th class="n">Total</th><th class="n">Hora pico</th><th class="n">Horas activas</th></tr></thead><tbody>${filas.map(f => `<tr><td><span class="ej">${AVATAR(f.e)}${esc(f.e.nombre)}</span><small class="muted" style="display:block">${f.n ? f.n + " visitas" : "sin visitas"}</small></td>${f.por.map(x => `<td class="n num"><span class="cel" style="--i:${(x / max).toFixed(2)}">${x || ""}</span></td>`).join("")}<td class="n num"><b>${f.n}</b></td><td class="n num">${f.pico == null ? "—" : f.pico + "–" + (f.pico + 1)}</td><td class="n num">${f.activas} de ${horas.length}</td></tr>`).join("")}
+      <div class="eq-dias"><table class="datos tiempos"><thead><tr><th>Ejecutivo</th>${horas.map(h => `<th class="n">${h}–${h + 1}</th>`).join("")}<th class="n">Total</th><th class="n">Hora pico</th><th class="n">Horas activas</th></tr></thead><tbody>${filas.map(f => `<tr><td><span class="ej">${AVATAR(f.e)}${esc(f.e.nombre)}</span><small class="muted" style="display:block">${f.n ? f.n + " visitas" : "sin visitas"}</small></td>${f.por.map(x => `<td class="n num"><span class="cel" style="--i:${(x / max).toFixed(2)};${x / max > .55 ? "color:#fff" : ""}">${x || ""}</span></td>`).join("")}<td class="n num"><b>${f.n}</b></td><td class="n num">${f.pico == null ? "—" : f.pico + "–" + (f.pico + 1)}</td><td class="n num">${f.activas} de ${horas.length}</td></tr>`).join("")}
       <tr class="total"><td><b>Equipo</b></td>${colH.map(x => `<td class="n num"><b>${x || ""}</b></td>`).join("")}<td class="n num"><b>${filas.reduce((s, f) => s + f.n, 0)}</b></td><td></td><td></td></tr></tbody></table></div></div>`;
     if (tab === "acum") cuerpo = tabla;
     else {
@@ -1157,15 +1174,15 @@ function graficoAcumulado(filas, metaEj){
   const metaT = metaEj * filas.length, espDe = i => metaT * (i + 1) / Ht;
   const acuHasta = iso0 => filas.reduce((t, f) => t + Object.keys(f.porDia).filter(k => k <= iso0).reduce((u, k) => u + f.porDia[k].nuevas, 0), 0);
   const acu = dias.map((d, i) => acuHasta(i === N - 1 ? (hoy < p.fin ? hoy : p.fin) : d)), nue = dias.map((d, i) => acu[i] - (i ? acu[i - 1] : 0)), pasado = dias.map(d => d <= hoy);
-  const W = 700, Hc = 340, pl = 40, pr = 16, pt = 28, pb = 44, tope = Math.max(...acu, espDe(N - 1)) * 1.18, unidad = tope > 300 ? 50 : tope > 120 ? 20 : 10, ymax = Math.max(unidad * 2, Math.ceil(tope / unidad) * unidad);
+  const W = 1100, Hc = 330, pl = 40, pr = 16, pt = 28, pb = 44, tope = Math.max(...acu, espDe(N - 1)) * 1.18, unidad = tope > 300 ? 50 : tope > 120 ? 20 : 10, ymax = Math.max(unidad * 2, Math.ceil(tope / unidad) * unidad);
   const gw = (W - pl - pr) / N, bw = Math.max(5, Math.min(28, gw * .36)), y = v => pt + (Hc - pt - pb) * (1 - v / ymax), cx = i => pl + gw * i + gw / 2;
   const paso = ymax > 300 ? 100 : ymax > 120 ? 50 : ymax > 60 ? 20 : 10, ticks = []; for (let t = 0; t <= ymax; t += paso) ticks.push(t);
   const rej = ticks.map(t => `<line x1="${pl}" y1="${y(t).toFixed(1)}" x2="${W - pr}" y2="${y(t).toFixed(1)}" stroke="var(--linea)" ${t ? 'stroke-dasharray="2 4"' : ""}/><text x="${pl - 8}" y="${(y(t) + 3.5).toFixed(1)}" text-anchor="end" font-size="11" fill="var(--muted)">${t}</text>`).join("");
   const etiq = gw >= 28;
   const barras = dias.map((d, i) => { const x1 = cx(i) - bw - 1, x2 = cx(i) + 1, tip = `${fISO(d)}: acumulado ${acu[i]} · nuevos del día ${nue[i]} · esperado ${Math.round(espDe(i))}`;
-    return `<g><title>${esc(tip)}</title><rect x="${x1.toFixed(1)}" y="${y(acu[i]).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0, y(0) - y(acu[i])).toFixed(1)}" rx="3" fill="var(--navy-2)"/>`
-      + (nue[i] ? `<rect x="${x2.toFixed(1)}" y="${y(nue[i]).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, y(0) - y(nue[i])).toFixed(1)}" rx="3" fill="var(--naranja)"/>` : "")
-      + (etiq ? `<text x="${(x1 + bw / 2).toFixed(1)}" y="${(y(acu[i]) - 5).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--ink)">${acu[i]}</text>` + (nue[i] ? `<text x="${(x2 + bw / 2).toFixed(1)}" y="${(y(nue[i]) - 5).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--naranja)">${nue[i]}</text>` : "") : "") + `</g>`; }).join("");
+    return `<g><title>${esc(tip)}</title><rect x="${x1.toFixed(1)}" y="${y(acu[i]).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0, y(0) - y(acu[i])).toFixed(1)}" rx="3" fill="${d === hoy ? "var(--marca)" : "var(--marca-t)"}"/>`
+      + (nue[i] ? `<rect x="${x2.toFixed(1)}" y="${y(nue[i]).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, y(0) - y(nue[i])).toFixed(1)}" rx="3" fill="#8C96D6"/>` : "")
+      + (etiq ? `<text x="${(x1 + bw / 2).toFixed(1)}" y="${(y(acu[i]) - 5).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--ink)">${acu[i]}</text>` + (nue[i] ? `<text x="${(x2 + bw / 2).toFixed(1)}" y="${(y(nue[i]) - 5).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#5E68B8">${nue[i]}</text>` : "") : "") + `</g>`; }).join("");
   const ejeX = dias.map((d, i) => `<text x="${cx(i).toFixed(1)}" y="${Hc - 22}" text-anchor="middle" font-size="11" fill="${d === hoy ? "var(--naranja)" : "var(--muted)"}" font-weight="${d === hoy ? 700 : 400}">${fISO(d)}</text>`).join("");
   const lin = dias.map((d, i) => `${i ? "L" : "M"}${cx(i).toFixed(1)},${y(espDe(i)).toFixed(1)}`).join(" ");
   const hi = dias.indexOf(hoy);
@@ -1229,14 +1246,14 @@ function vistaEquipo(){
   return `
   <div class="resumen">
     <div class="tile acc"><div class="k">Comercios nuevos visitados</div><div class="v num">${T.com}<small> / ${metaEq}</small></div><div class="d">${pct(T.com, metaEq)} % de la meta del periodo · ${T.reg} registros${notaAnterior(S.act)}</div></div>
-    <div class="tile"><div class="k">Días hábiles</div><div class="v num">${H.hastaHoy}<small> de ${H.total}</small></div><div class="d">${pct(H.hastaHoy, H.total)} % del periodo corrido, contando hoy${FERIADOS.some(f => S.periodo && f >= S.periodo.ini && f <= S.periodo.fin) ? " · sin feriados" : ""}</div></div>
+    <div class="tile"><div class="k">Días hábiles</div><div class="v num">${H.hastaHoy}<small> de ${H.total}</small></div><div class="d">${pct(H.hastaHoy, H.total)} % del periodo${FERIADOS.some(f => S.periodo && f >= S.periodo.ini && f <= S.periodo.fin) ? " · sin feriados" : ""}</div></div>
     <div class="tile ${ritmoEq >= metaDiaEq ? "ok" : "warn"}"><div class="k">Ritmo del equipo</div><div class="v num">${c1(ritmoEq)}<small> por día</small></div><div class="d">meta ${c1(metaDiaEq)} por día hábil (${c1(metaDia)} por ejecutivo)</div></div>
-    <div class="tile ${necEq > metaDiaEq ? "bad" : ""}"><div class="k">Para cerrar en meta</div><div class="v num">${c1(necEq)}<small> por día</small></div><div class="d">en los ${Math.max(0, H.total - H.antes)} días hábiles que quedan, contando hoy</div></div>
+    <div class="tile ${necEq > metaDiaEq ? "bad" : ""}"><div class="k">Para cerrar en meta</div><div class="v num">${c1(necEq)}<small> por día</small></div><div class="d">${Math.max(0, H.total - H.antes)} días hábiles por delante</div></div>
     <div class="tile"><div class="k">Revisitas</div><div class="v num">${T.rev}</div><div class="d">${T.avance} lograron avance (contacto o decisión)</div></div>
   </div>
   <div class="panel" style="margin-bottom:16px">
-    <div class="barra"><b>Avance acumulado contra lo esperado</b><span class="lbl">comercios nuevos por día hábil · la línea naranja es dónde debería ir el equipo según la meta de ${metaEj} por ejecutivo</span>
-      <div class="der leyenda-ej"><span><i style="background:var(--navy-2)"></i>acumulado del equipo</span><span><i style="background:var(--naranja)"></i>nuevos del día</span><span><i class="meta"></i>esperado</span></div></div>
+    <div class="barra"><b>Avance acumulado contra lo esperado</b><span class="lbl">comercios nuevos por día hábil · meta ${metaEj} por ejecutivo</span>
+      <div class="der leyenda-ej"><span><i style="background:var(--marca-t)"></i>acumulado del equipo</span><span><i style="background:var(--marca)"></i>hoy</span><span><i style="background:#8C96D6"></i>nuevos del día</span><span><i class="meta"></i>esperado</span></div></div>
     <div class="acu-fila"><div class="acu-graf">${graficoAcumulado(filas, metaEj)}</div><div class="acu-ej"><div class="acu-tit">Cada ejecutivo contra lo esperado a hoy</div>${filas.map(f => { const esp = espHoy, dif = f.com - esp; return `<span class="chip-ej"><i style="background:${f.e.color}"></i><b>${esc(nombreCorto(f.e.nombre))}</b> ${f.com} <small class="${dif >= 0 ? "ok" : "mal"}">${dif >= 0 ? "+" : "−"}${Math.abs(dif)} vs esperado ${esp}</small></span>`; }).join("")}</div></div>
   </div>
   <details class="mu-det"><summary>Comercios nuevos por día y por ejecutivo</summary><div class="panel" style="margin:0">
@@ -1245,7 +1262,7 @@ function vistaEquipo(){
     <div style="padding:6px 12px 2px;overflow-x:auto">${grafico}</div>
   </div></details>
   <div class="panel" style="margin-bottom:16px">
-    <div class="barra"><b>Resumen por ejecutivo</b><span class="lbl">comercios nuevos, ritmo contra la meta, revisitas, contacto y estado de validación</span></div>
+    <div class="barra"><b>Resumen por ejecutivo</b></div>
     <table class="datos eq-res">
       <thead><tr><th>Ejecutivo</th><th class="n">Comercios nuevos</th><th class="n">Ritmo<br>por día</th><th class="n">Necesita<br>por día</th><th class="n">Revisitas</th><th class="n">Visitas con<br>contacto</th><th class="n">Comercios con<br>contacto</th><th class="n">Realizará<br>consumos</th><th class="n">Fuera de<br>plazo</th><th>Validación</th></tr></thead>
       <tbody>${filas.map(f => `<tr>
@@ -1372,8 +1389,7 @@ function abrirCelular(correo){
 }
 function cerrarCelular(){ const v = document.getElementById("veloCel"); if (v) v.remove(); S.verCel = null; }
 document.addEventListener("click", ev => {
-  const t = ev.target.closest("#btnOjo,#btnCel,[data-ver-cel],[data-cerrar-cel]"); if (!t) return;
-  if (t.id === "btnOjo"){ S.ver = !S.ver; pintar(); return; }
+  const t = ev.target.closest("#btnCel,[data-ver-cel],[data-cerrar-cel]"); if (!t) return;
   if (t.id === "btnCel"){ abrirCelular(S.ej !== "todos" ? S.ej : null); return; }
   if (t.dataset.verCel){ abrirCelular(t.dataset.verCel); return; }
   if (t.hasAttribute("data-cerrar-cel") && (t.tagName === "BUTTON" || ev.target === t)) cerrarCelular();
@@ -1562,7 +1578,7 @@ function cuadroRecupero(){
 }
 async function validarRecupero(cid, valido){
   let nota = null;
-  if (!valido){ nota = prompt("¿Por qué observas este recupero? Si estaba entregado vuelve a «En trámite»; si seguía con el POS, vuelve a «Llamar a Soporte» (mínimo 10 caracteres):", ""); if (nota === null) return; nota = nota.trim(); }
+  if (!valido){ nota = await dialogo({ titulo:"Observar el recupero", texto:"Si estaba entregado vuelve a «En trámite»; si seguía con el POS, vuelve a «Llamar a Soporte». El ejecutivo ve tu nota.", campo:"¿Por qué lo observas?", min:10, ok:"Observar" }); if (nota === null) return; }
   const { error } = await sb.rpc("v2_validar_recupero", { p_customer_id: cid, p_valido: valido, p_nota: nota });
   if (error){ toast("No se guardó: " + error.message); return; }
   toast(valido ? "Recupero validado." : "Recupero observado: vuelve al ejecutivo."); cargarRecupero();
@@ -1613,10 +1629,7 @@ function vistaCargas(){
     <div style="margin-top:10px;font-size:11.5px;color:var(--muted)">La primera fila lleva los nombres de columna. Se aceptan sinónimos (fecha, cliente, transacciones, monto…). Ejemplo: <code style="font-family:ui-monospace,Menlo,Consolas,monospace">${tp.ej}</code></div></div>` : ""}
   ${!tot && paso === 2 ? (c.tipo === "resultados_bbva" ? previaBBVA() : previa()) : ""}
   ${!tot && paso === 3 ? (c.tipo === "resultados_bbva" ? resultadoBBVA() : resultadoCarga()) : ""}
-  <div class="panel" style="margin-top:16px"><div class="barra"><b>Historial de cargas</b><span class="lbl">cada carga queda con quién, cuándo y qué cambió</span></div>
-  <div style="overflow:auto"><table class="datos"><thead><tr><th>Fecha</th><th>Tipo</th><th>Archivo</th><th>Formato</th><th class="n">Filas</th><th>Corte</th><th>Por</th><th>Notas</th></tr></thead><tbody>
-  ${S.cargas.map(g => `<tr><td class="num">${ddhh(g.en)}</td><td>${esc(g.tipo)}</td><td><code style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px">${esc(g.archivo || "")}</code></td><td>${esc(g.formato || "—")}</td><td class="n num">${num(g.filas)}</td><td class="num">${g.fecha_corte ? fISO(g.fecha_corte) : "—"}</td><td>${esc((g.por||"").split("@")[0])}</td><td style="font-size:11.5px;color:var(--muted)">${esc(g.notas || "")}</td></tr>`).join("") || `<tr><td colspan="8" class="vacio">Sin cargas todavía.</td></tr>`}
-  </tbody></table></div></div>`;
+`;
 }
 function normalizar(h){ return String(h || "").trim().toLowerCase().replace(/^﻿/, "").replace(/[\s\-]+/g, "_"); }
 function mapear(cab){
@@ -2005,9 +2018,9 @@ function vistaSeguimiento(){
   const T = filas.reduce((a, f) => { ["casos", "conSeg", "checkins", "reac", "reacSeg", "reacSin"].forEach(k => { a[k] += f[k]; }); return a; }, { casos:0, conSeg:0, checkins:0, reac:0, reacSeg:0, reacSin:0 });
   const pc = (a, b) => b ? Math.round(a * 100 / b) + " %" : "—";
   const tile = (k, v, d, cls) => `<div class="tile ${cls || ""}"><div class="k">${k}</div><div class="v num">${v}</div><div class="d">${d}</div></div>`;
-  const aviso = rv === undefined || rv === null ? `<div class="aviso">Leyendo los reactivados de BBVA…</div>` : rv.error ? `<div class="aviso mal">No se pudo leer la lista de reactivados: ${esc(rv.error)} <button class="btn" data-reac-reintentar="${esc(perId)}" style="margin-left:8px">Reintentar</button></div>` : !hayCorte ? `<div class="aviso warn"><b>Todavía no hay una lista de reactivados dentro de este periodo.</b> Cuando cargues los comercios reactivados en <b>Cargas</b> (resultados de reactivación, por documento), este cuadro los cruza con los check-ins de cada ejecutivo. Mientras tanto ves los check-ins y los casos abiertos.</div>` : `<div class="aviso ok">Reactivados según BBVA al corte del <b>${corteTxt}</b>. «Con check-in» = el ejecutivo registró un seguimiento del comercio antes o el día de su reactivación (si el archivo no trae la fecha, hasta el corte).${fuera ? ` ${fuera} reactivado${fuera === 1 ? "" : "s"} de la lista no ${fuera === 1 ? "está" : "están"} en la base nueva de este periodo y no se cruza${fuera === 1 ? "" : "n"}.` : ""}</div>`;
-  const tiles = `<div class="resumen" style="margin-bottom:14px">${tile("Casos para seguimiento", T.casos, "visita sin contacto, «aún no decide» o quedaron en volver")}${tile("Con check-in", T.conSeg + '<small> / ' + T.casos + '</small>', pc(T.conSeg, T.casos) + " de los casos tiene un seguimiento registrado", T.casos && T.conSeg < T.casos ? "warn" : "ok")}${tile("Check-ins del periodo", T.checkins, "llamada, WhatsApp o correo")}${tile("Reactivados BBVA", hayCorte ? T.reac : "—", hayCorte ? `al corte del ${corteTxt}` : "sin lista cargada")}${tile("Reactivados con check-in", hayCorte ? T.reacSeg + '<small> / ' + T.reac + '</small>' : "—", hayCorte ? pc(T.reacSeg, T.reac) + " tuvo gestión del ejecutivo" : "se calcula con la lista", hayCorte && T.reacSin ? "warn" : "")}${tile("Reactivados sin check-in", hayCorte ? T.reacSin : "—", hayCorte ? "reactivaron sin un seguimiento registrado" : "se calcula con la lista")}</div>`;
-  const tEj = `<div class="panel" style="margin-bottom:16px"><div class="barra"><b>Check-ins por ejecutivo</b><span class="lbl">casos abiertos, cuántos tienen seguimiento y, con la lista de BBVA, cuántos reactivados tuvieron gestión</span></div><div class="eq-dias"><table class="datos"><thead><tr><th>Ejecutivo</th><th class="n">Casos</th><th class="n">Con check-in</th><th class="n">Cobertura</th><th class="n">Check-ins</th><th class="n">Reactivados</th><th class="n">Con check-in</th><th class="n">Sin check-in</th></tr></thead><tbody>${filas.map(f => `<tr><td><span class="ej">${AVATAR(f.e)}${esc(f.e.nombre)}</span></td><td class="n num">${f.casos}</td><td class="n num">${f.conSeg}</td><td class="n num">${pc(f.conSeg, f.casos)}</td><td class="n num">${f.checkins}</td><td class="n num">${hayCorte ? f.reac : "—"}</td><td class="n num">${hayCorte ? f.reacSeg : "—"}</td><td class="n num">${hayCorte ? f.reacSin : "—"}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">Sin ejecutivos.</td></tr>`}</tbody></table></div></div>`;
+  const aviso = rv === undefined || rv === null ? `<div class="aviso">Leyendo los reactivados de BBVA…</div>` : rv.error ? `<div class="aviso mal">No se pudo leer la lista de reactivados: ${esc(rv.error)} <button class="btn" data-reac-reintentar="${esc(perId)}" style="margin-left:8px">Reintentar</button></div>` : !hayCorte ? `<div class="aviso warn"><b>Sin lista de reactivados de BBVA en este periodo.</b> <button class="lnk" data-vista="cargas">Cargarla</button></div>` : `<div class="aviso ok">Reactivados según BBVA al corte del <b>${corteTxt}</b>. «Con check-in» = el ejecutivo registró un seguimiento del comercio antes o el día de su reactivación (si el archivo no trae la fecha, hasta el corte).${fuera ? ` ${fuera} reactivado${fuera === 1 ? "" : "s"} de la lista no ${fuera === 1 ? "está" : "están"} en la base nueva de este periodo y no se cruza${fuera === 1 ? "" : "n"}.` : ""}</div>`;
+  const tiles = `<div class="resumen" style="margin-bottom:14px">${tile("Casos para seguimiento", T.casos, "")}${tile("Con check-in", T.conSeg + '<small> / ' + T.casos + '</small>', pc(T.conSeg, T.casos) + " de los casos tiene un seguimiento registrado", T.casos && T.conSeg < T.casos ? "warn" : "ok")}${tile("Check-ins del periodo", T.checkins, "")}${tile("Reactivados BBVA", hayCorte ? T.reac : "—", hayCorte ? `al corte del ${corteTxt}` : "sin lista cargada")}${tile("Reactivados con check-in", hayCorte ? T.reacSeg + '<small> / ' + T.reac + '</small>' : "—", hayCorte ? pc(T.reacSeg, T.reac) + " tuvo gestión del ejecutivo" : "", hayCorte && T.reacSin ? "warn" : "")}${tile("Reactivados sin check-in", hayCorte ? T.reacSin : "—", hayCorte ? "reactivaron sin un seguimiento registrado" : "")}</div>`;
+  const tEj = `<div class="panel" style="margin-bottom:16px"><div class="barra"><b>Check-ins por ejecutivo</b></div><div class="eq-dias"><table class="datos"><thead><tr><th>Ejecutivo</th><th class="n">Casos</th><th class="n">Con check-in</th><th class="n">Cobertura</th><th class="n">Check-ins</th><th class="n">Reactivados</th><th class="n">Con check-in</th><th class="n">Sin check-in</th></tr></thead><tbody>${filas.map(f => `<tr><td><span class="ej">${AVATAR(f.e)}${esc(f.e.nombre)}</span></td><td class="n num">${f.casos}</td><td class="n num">${f.conSeg}</td><td class="n num">${pc(f.conSeg, f.casos)}</td><td class="n num">${f.checkins}</td><td class="n num">${hayCorte ? f.reac : "—"}</td><td class="n num">${hayCorte ? f.reacSeg : "—"}</td><td class="n num">${hayCorte ? f.reacSin : "—"}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">Sin ejecutivos.</td></tr>`}</tbody></table></div></div>`;
   const lista = hayCorte ? base.filter(c => ids.has(c.customer_id)).map(c => { const v = ult[c.customer_id], l = (segDe[c.customer_id] || []).filter(r => r.correo === c.correo).sort((a, b) => D(b.hecho_en) - D(a.hecho_en)), antes = l.filter(r => iso(r.hecho_en) <= refDe(c.customer_id)); return { c, v, l, antes, ref: rv.fechas && rv.fechas[c.customer_id] }; }).sort((a, b) => a.antes.length - b.antes.length || String(a.c.nombre_comercial).localeCompare(String(b.c.nombre_comercial))) : [];
   const tRea = hayCorte ? `<div class="panel"><div class="barra"><b>Comercios reactivados · ${lista.length}</b><span class="lbl">primero los que reactivaron sin check-in registrado · fecha de reactivación según tu archivo</span></div><div class="eq-dias"><table class="datos"><thead><tr><th>Ejecutivo</th><th>Comercio</th><th>Última visita</th><th>Check-ins</th><th>Último check-in</th><th>Reactivó</th><th>¿Gestión antes de reactivar?</th></tr></thead><tbody>${lista.slice(0, 300).map(({ c, v, l, antes, ref }) => { const ej = ejDe(c.correo), u = l[0];
     return `<tr><td><span class="ej">${AVATAR(ej)}${esc(nombreCorto(ej.nombre))}</span></td><td><b>${esc(c.nombre_comercial || c.razon_social || c.customer_id)}</b><small class="muted" style="display:block">${esc(c.distrito || "—")}</small></td><td>${v && !isNaN(D(v.visitado_en)) ? fISO(iso(v.visitado_en)) + `<small class="muted" style="display:block">${esc(comoFue(v)[0])}</small>` : "—"}</td><td class="n num">${l.length}</td><td>${u ? fISO(iso(u.hecho_en)) + " · " + esc(u.canal) + `<small class="muted" style="display:block">${esc(u.resultado)}</small>` : "—"}</td><td>${ref ? fISO(ref) : `<span class="muted">al corte</span>`}</td><td>${antes.length ? `<span class="pill p-ok">Sí</span>` : l.length ? `<span class="pill p-md">Solo después de reactivar</span>` : `<span class="pill p-no">Sin check-in</span>`}</td></tr>`; }).join("") || `<tr><td colspan="7" class="muted">Ningún comercio de la base está en la lista de reactivados.</td></tr>`}</tbody></table></div></div>` : "";
@@ -2026,17 +2039,53 @@ function vistaMiAvance(){
     <div class="tile ${err ? "warn" : "ok"}"><div class="k">Validar dirección</div><div class="v num">${err}</div><div class="d">no se encontró el comercio en la dirección</div></div></div>`;
   return tiles + equipoPeriodo().replace("Ritmo del equipo", "Mi ritmo");
 }
+// Cartera (02/12, prototipo): filtros en chips con su contador, orden por columna y ficha del comercio en un panel lateral.
+const CAR_COLS = [["ej","Ejecutivo"],["com","Comercio"],["dis","Distrito"],["fec","Última visita"],["res","Resultado"],["prox","Próxima acción"]];
 function vistaCartera(){
   const ult = {}; S.act.filter(v => v.estado_anul !== "anulada").sort((x, y) => D(x.visitado_en) - D(y.visitado_en)).forEach(v => { ult[v.customer_id] = v; });
-  const q = norm0(S.carQ || ""), est = S.carEst || "";
+  const q = norm0(S.carQ || ""), est = S.carEst || "", ord = S.carOrd || "com", dir = S.carDir || 1;
   const filas = S.base.filter(c => c.correo && (!S.hayOrigen || c.origen === "base_nueva")).map(c => { const v = ult[c.customer_id]; return { c, v, k: !v ? "por" : esErr(v) ? "err" : v.con === "Nadie" ? "sin" : "con" }; });
-  const L = filas.filter(r => (!est || (est === "vis" ? r.k !== "por" : r.k === est)) && (!q || norm0(r.c.nombre_comercial + " " + r.c.razon_social + " " + (r.c.distrito || "")).includes(q)));
+  const pasa = (r, e) => !e || (e === "vis" ? r.k !== "por" : r.k === e);
+  const conQ = filas.filter(r => !q || norm0(r.c.nombre_comercial + " " + r.c.razon_social + " " + (r.c.distrito || "")).includes(q));
   const prox = r => r.k === "por" ? "Visitar" : r.k === "err" ? "Validar dirección" : r.k === "sin" ? "Volver a visitar" : "—";
+  const clave = r => ({ ej: nombreCorto(ejDe(r.c.correo).nombre), com: norm0(r.c.nombre_comercial || r.c.razon_social), dis: norm0(r.c.distrito || ""), fec: r.v ? r.v.visitado_en : "", res: r.v ? comoFue(r.v)[0] : "", prox: prox(r) })[ord];
+  const L = conQ.filter(r => pasa(r, est)).sort((a, b) => { const x = clave(a), y = clave(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
+  const chips = CAR_EST.map(([k, t]) => `<button class="chip ${est === k ? "on" : ""}" data-car-est="${k}">${k ? t : "Todos"}<span class="c num">${conQ.filter(r => pasa(r, k)).length}</span></button>`).join("");
+  const th = CAR_COLS.map(([k, t]) => `<th><button class="car-ord ${ord === k ? "on" : ""}" data-car-ord="${k}" aria-sort="${ord === k ? (dir > 0 ? "ascending" : "descending") : "none"}">${t}${ord === k ? (dir > 0 ? " ▲" : " ▼") : ""}</button></th>`).join("");
   const cuerpo = L.map(r => { const ej = ejDe(r.c.correo);
-    return `<tr><td><span class="ej">${AVATAR(ej)}${esc(nombreCorto(ej.nombre))}</span></td><td><b>${esc(r.c.nombre_comercial || r.c.razon_social)}</b></td><td>${esc(r.c.distrito || "—")}</td><td>${r.v ? fISO(iso(r.v.visitado_en)) : "—"}</td><td>${r.v ? `<span class="pill ${r.k === "con" ? "p-ok" : r.k === "err" ? "p-md" : "p-no"}">${esc(comoFue(r.v)[0])}</span>` : "—"}</td><td>${prox(r)}</td></tr>`; }).join("");
-  return `<div class="panel panel-llena"><div class="barra"><b>Comercios del periodo · ${L.length} de ${filas.length}</b><span class="lbl">${filas.filter(r => r.k !== "por").length} con visita · ${filas.filter(r => r.k === "por").length} por visitar</span>
-      <div class="der"><input class="sel" id="carQ" type="search" placeholder="Buscar comercio o distrito" value="${esc(S.carQ || "")}" aria-label="Buscar"><select class="sel" id="carEst" aria-label="Estado">${CAR_EST.map(([k, t]) => `<option value="${k}" ${est === k ? "selected" : ""}>${t}</option>`).join("")}</select></div></div>
-    <div class="eq-dias llena"><table class="datos"><thead><tr><th>Ejecutivo</th><th>Comercio</th><th>Distrito</th><th>Última visita</th><th>Resultado</th><th>Próxima acción</th></tr></thead><tbody>${cuerpo || `<tr><td colspan="6" class="muted">Ningún comercio con estos filtros.</td></tr>`}</tbody></table></div></div>`;
+    return `<tr class="car-f ${S.carFicha === r.c.customer_id ? "on" : ""}" data-car-ficha="${esc(r.c.customer_id)}" tabindex="0"><td><span class="ej">${AVATAR(ej)}${esc(nombreCorto(ej.nombre))}</span></td><td><b>${esc(r.c.nombre_comercial || r.c.razon_social)}</b></td><td>${esc(r.c.distrito || "—")}</td><td>${r.v ? fISO(iso(r.v.visitado_en)) : "—"}</td><td>${r.v ? `<span class="pill ${r.k === "con" ? "p-ok" : r.k === "err" ? "p-md" : "p-no"}">${esc(comoFue(r.v)[0])}</span>` : "—"}</td><td>${prox(r)}</td></tr>`; }).join("");
+  return `<div class="panel panel-llena"><div class="barra"><b>Comercios del periodo · ${L.length} de ${filas.length}</b>
+      <div class="der"><input class="sel" id="carQ" type="search" placeholder="Buscar comercio o distrito" value="${esc(S.carQ || "")}" aria-label="Buscar"></div></div>
+    <div class="barra car-chips"><div class="chips">${chips}</div></div>
+    <div class="eq-dias llena"><table class="datos car-tabla"><thead><tr>${th}</tr></thead><tbody>${cuerpo || `<tr><td colspan="6" class="muted">Ningún comercio con estos filtros.</td></tr>`}</tbody></table></div></div>${fichaComercio(ult)}`;
+}
+function cerrarFichaCartera(){ const cid = S.carFicha; S.carFicha = null; pintar(); const f = cid && document.querySelector(`tr[data-car-ficha="${CSS.escape(cid)}"]`); if (f) f.focus(); }
+// Ficha del comercio en panel lateral: datos de la base, todas sus visitas del periodo y sus seguimientos remotos. Solo lee.
+function fichaComercio(ult){
+  const cid = S.carFicha; if (!cid) return "";
+  const c = S.baseMap[cid]; if (!c){ S.carFicha = null; return ""; }
+  const ej = ejDe(c.correo), vs = S.act.filter(v => v.customer_id === cid).sort((x, y) => D(y.visitado_en) - D(x.visitado_en));
+  const perId = (S.periodo || {}).id; if (perId) cargarSegs(perId);
+  const sg = ((S.segs && perId && S.segs[perId]) || []).filter(r => r.customer_id === cid);
+  const cels = [c.contacto_celular, c.contacto_celular2, c.contacto_celular3].filter(Boolean);
+  const u = ult[cid];
+  return `<div class="cdrawer-velo" data-car-cerrar></div><aside class="cdrawer" role="dialog" aria-modal="true" aria-label="Ficha del comercio">
+    <div class="cdrawer-cab"><div><h2>${esc(c.nombre_comercial || c.razon_social)}</h2><div class="muted">${esc(c.razon_social || "")} · ${docDe(cid) ? "Doc. BBVA" : "Customer ID"} ${esc(docDe(cid) || cid)}</div></div><button class="btn" data-car-cerrar aria-label="Cerrar">✕</button></div>
+    <div class="cdrawer-cuerpo">
+      <div class="hechos">
+        <div><small>Ejecutivo</small><b><span class="ej">${AVATAR(ej)}${esc(ej.nombre)}</span></b></div>
+        <div><small>Distrito</small><b>${esc(c.distrito || "—")}</b></div>
+        <div style="grid-column:1/-1"><small>Dirección de la base</small><b>${esc(c.direccion || "sin dirección")}</b></div>
+        <div style="grid-column:1/-1"><small>Celulares que envió BBVA</small><b>${cels.length ? cels.map(esc).join(" · ") : "Sin número registrado"}</b></div>
+        <div><small>Última gestión</small><b>${u ? esc(comoFue(u)[0]) : "Todavía sin visita"}</b></div>
+        <div><small>Visitas en el periodo</small><b class="num">${vs.length}</b></div>
+      </div>
+      <h3>Visitas del periodo</h3>
+      ${vs.length ? `<div class="hist">${vs.map(v => `<div><span class="num">${ddhh(v.visitado_en)} · ${esc(nombreCorto(ejDe(v.correo).nombre))}</span><span>${esc(comoFue(v)[0])}<br><small>${esc(comoFue(v)[1])}</small></span>${pill(v)}</div>`).join("")}</div>
+        <button class="btn chico" data-ir-cola="${esc(vs[0].id)}" style="margin-top:8px">Abrir la última en Actividad</button>` : `<div class="muted">Sin visitas en el periodo.</div>`}
+      <h3>Seguimiento remoto</h3>
+      ${sg.length ? `<div class="hist">${sg.map(r => `<div><span class="num">${ddhh(r.hecho_en)}</span><span>${esc(r.canal || "")} · ${esc(r.resultado || "")}${r.nota ? "<br><small>" + esc(r.nota) + "</small>" : ""}</span></div>`).join("")}</div>` : `<div class="muted">Sin seguimientos registrados.</div>`}
+    </div></aside>`;
 }
 const norm0 = s => String(s || "").toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 function vistaMapaUnico(){
@@ -2063,14 +2112,14 @@ function cuerpoMapaUnico(enCurso){
       <div class="mu-ley">${muLeyenda(modo, enCurso)}</div></div>
     <div class="panel mu-panel"><div class="mu-tabs">${tabs}</div><div class="mu-cuerpo">${muPanel(tab, enCurso)}</div></div>
   </div>
-  <div class="muted" style="font-size:12px;margin:8px 2px 14px">Toca una fila para verla en el mapa: se dibuja el punto donde se registró y la línea hasta el comercio. Las alertas avisan, no bloquean ni descartan visitas. Lejos: más de ${REGLA.lejos} m del comercio · Cerca: ${REGLA.cerca} a ${REGLA.lejos} m.</div>
+  <details class="ayuda" style="margin:10px 0 14px"><summary>Cómo se calcula</summary><div class="ayuda-txt">Distancia del punto donde se registró la visita al punto del comercio. En el comercio: hasta ${REGLA.cerca} m · Cerca: ${REGLA.cerca} a ${REGLA.lejos} m · Lejos: más de ${REGLA.lejos} m. Las alertas solo avisan.</div></details>
   ${enCurso && S.modo !== "eje" ? `<details class="mu-det" id="detEvidencia"><summary>Control de evidencia <small>chequeo de viaje, señal GPS y faltas por ejecutivo</small></summary>${panelEvidencia()}</details>` : ""}
   <details class="mu-det"><summary>Validación, plazo y anulaciones</summary>${panelValidacion()}</details>
   <details class="mu-det"><summary>Domicilios de referencia <small>dato restringido</small></summary>${panelDomicilios()}</details>`;
 }
 function muLeyenda(modo, enCurso){
   const li = (c, t, r) => `<span><i style="background:${c};${r ? "border-radius:3px" : ""}"></i>${t}</span>`;
-  const m = modo === "ej" ? S.muTodos.map(e => li(e.color, nombreCorto(e.nombre) + " (distritos)", true)).join("") : modo === "cob" ? [["#E4E8FB", "0 %"], ["#B7C0F5", "1–24 %"], ["#7F8CEF", "25–49 %"], ["#4F5CF3", "50–74 %"], ["#1b1f8f", "75 % o más"]].map(([c, t]) => li(c, t, true)).join("") : [["#FBD5B8", "menos de 10 %"], ["#F7A66B", "10–24 %"], ["#F86F35", "25–49 %"], ["#B4491B", "50 % o más"]].map(([c, t]) => li(c, t, true)).join("");
+  const m = modo === "ej" ? S.muTodos.filter(e => e.nombre).map(e => li(e.color, nombreCorto(e.nombre), true)).join("") : modo === "cob" ? [["#E4E8FB", "0 %"], ["#B7C0F5", "1–24 %"], ["#7F8CEF", "25–49 %"], ["#4F5CF3", "50–74 %"], ["#1b1f8f", "75 % o más"]].map(([c, t]) => li(c, t, true)).join("") : [["#FBD5B8", "menos de 10 %"], ["#F7A66B", "10–24 %"], ["#F86F35", "25–49 %"], ["#B4491B", "50 % o más"]].map(([c, t]) => li(c, t, true)).join("");
   return m + (enCurso ? `<span><i class="pto"></i>visita (color del ejecutivo)</span><span><i class="negro"></i>comercio por visitar</span><span><i class="aro"></i>alerta</span>` : "");
 }
 function muPanel(tab, enCurso){
@@ -2126,7 +2175,11 @@ function montarMapaUnico(el){
     const sel = S.muSel, lista = !sel ? [] : sel.t === "g" ? ((alertasMismoPunto()[sel.id] || {}).visitas || []) : S.act.filter(v => v.id === sel.id);
     lista.forEach(v => { if (v.lat == null) return; const p = [v.lat, v.lng], r = puntoRef(v); pts.push(p);
       L.circleMarker(p, { radius:8, color:colorCss("var(--ink)"), weight:3, fillColor:colorCss(ejDe(v.correo).color), fillOpacity:1 }).addTo(m);
-      if (r){ pts.push([r.lat, r.lng]); L.polyline([p, [r.lat, r.lng]], { color:colorCss("var(--ink)"), weight:2, dashArray:"5 5" }).addTo(m);
+      // 02/12 (prototipo): la línea se colorea según la distancia (cerca / lejos) y lleva la distancia escrita; el círculo muestra la precisión del GPS
+      if (Number(v.precision_m) > 0) L.circle(p, { radius:Number(v.precision_m), color:colorCss(ejDe(v.correo).color), weight:1, fillOpacity:.08, interactive:false }).addTo(m);
+      if (r){ pts.push([r.lat, r.lng]); const dm = Math.round(v.distancia_m != null ? v.distancia_m : v2m(v.lat, v.lng, r.lat, r.lng)), cl = dm <= REGLA.cerca ? "--verde" : dm <= REGLA.lejos ? "--ambar" : "--rojo";   // la misma distancia del servidor que usan la lista y la evidencia
+        L.polyline([p, [r.lat, r.lng]], { color:colorCss("var(" + cl + ")"), weight:3, dashArray:"6 5" }).addTo(m)
+          .bindTooltip(`${mDist(dm)} del comercio`, { permanent:true, direction:"center", className:"etq etq-dist" });
         L.marker([r.lat, r.lng], { icon:L.divIcon({ className:"", html:`<div class="mu-rombo"></div>`, iconSize:[14, 14], iconAnchor:[7, 7] }) }).bindTooltip(`Comercio: ${esc(v.comercio)}`).addTo(m); } });
   }
   if (pts.length){ m.fitBounds(L.latLngBounds(pts).pad(.5), { maxZoom:15, animate:false }); }
@@ -2321,7 +2374,7 @@ const TIPI_BBVA = {
 const DERIVA_A = { "Llamé a soporte":"Soporte Openpay", "Generé ticket de atención":"Soporte Openpay", "Derivé a postventa":"Postventa", "Derivé a BBVA con urgencia":"BBVA" };
 function cargarScript(src){ return new Promise((ok, mal) => { const e = document.createElement("script"); e.src = src; e.onload = ok; e.onerror = () => mal(new Error("No se pudo cargar " + src)); document.head.appendChild(e); }); }
 async function baseBBVA(){
-  if (S._bajandoBase) return; S._bajandoBase = true; toast("Armando la base para BBVA…");
+  if (S._bajandoBase) return; S._bajandoBase = true; toast("Armando la base para BBVA con la data de este momento…");
   try {
     if (!window.ExcelJS) await cargarScript("https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js");
     const per = S.periodo ? S.periodo.id : null;
@@ -2483,29 +2536,32 @@ document.addEventListener("submit", async ev => {
     n.enviando = false;
     if (error && (error.code === "same_password" || /different|same/i.test(error.message || ""))){ n.error = "Esa es tu contraseña actual: elige una distinta."; return pintar(); }
     if (error){ n.error = "No se guardó (" + (error.message || "error desconocido") + "). Pide un enlace nuevo con «¿Olvidaste tu contraseña?»."; return pintar(); }
+    try { localStorage.removeItem("stratis-falta-clave"); } catch(e){}
     n.lista = true; pintar(); return; }
-  if (ev.target.id !== "fLogin") return; ev.preventDefault();
+  if (ev.target.id !== "fLogin") return; ev.preventDefault(); S.vista = "hoy";   // al iniciar sesión siempre se entra por Hoy
   const b = $("#bEntrar"); b.disabled = true; b.textContent = "Entrando…"; $("#lErr").innerHTML = "";
   const { data, error } = await sb.auth.signInWithPassword({ email:$("#lCorreo").value.trim().toLowerCase(), password:$("#lClave").value });
   if (error){ $("#lErr").innerHTML = `<div class="aviso mal err">${esc(/invalid/i.test(error.message) ? "Correo o contraseña incorrectos." : error.message)}</div>`; b.disabled = false; b.textContent = "Entrar"; return; }
   S.sesion = data.session; cargar();
 });
 document.addEventListener("click", async ev => {
+  const sal = ev.target.closest("[data-clave-salir]");
+  if (sal){ try { localStorage.removeItem("stratis-falta-clave"); } catch(e){} await sb.auth.signOut({ scope:"local" }).catch(() => {}); S.sesion = null; S.nuevaClave = null; try { history.replaceState(null, "", location.pathname); } catch(e){} pintar(); return; }
   const o = ev.target.closest("[data-olvide],[data-nueva-clave],[data-clave-seguir],[data-clave-cancelar]");
   if (o){
     if (o.hasAttribute("data-nueva-clave")){ S.nuevaClave = {}; pintar(); return; }
-    if (o.hasAttribute("data-clave-cancelar") || o.hasAttribute("data-clave-seguir")){ S.nuevaClave = null; try { history.replaceState(null, "", location.pathname + location.search); } catch(e){} if (S.sesion && !S.yo && !S.cargando && !S.error) cargar(); else pintar(); return; }
+    if (o.hasAttribute("data-clave-cancelar") || o.hasAttribute("data-clave-seguir")){ S.nuevaClave = null; try { localStorage.removeItem("stratis-falta-clave"); } catch(e){} try { history.replaceState(null, "", location.pathname + location.search); } catch(e){} if (S.sesion && !S.yo && !S.cargando && !S.error) cargar(); else pintar(); return; }
     const correo = ($("#lCorreo") || {}).value ? $("#lCorreo").value.trim().toLowerCase() : "";
     if (!correo){ $("#lErr").innerHTML = `<div class="aviso mal err">Escribe tu correo arriba y vuelve a tocar «¿Olvidaste tu contraseña?».</div>`; return; }
     try { await sb.auth.resetPasswordForEmail(correo, { redirectTo: location.origin + location.pathname }); } catch(e){}
     $("#lErr").innerHTML = `<div class="aviso">Si ese correo tiene acceso, te enviamos un enlace para crear tu contraseña. Dura 60 minutos.</div>`; return; }
-  const t = ev.target.closest("[data-recup-validar],[data-recup-observar],[data-descartar-ret],[data-base-bbva],[data-ir-dia],[data-mdist],#btnTema,#btnModo,[data-reac-reintentar],[data-eje],[data-vista],[data-filtro],[data-sel],[data-accion],[data-cancelar],[data-confirmar],[data-tab],[data-traza],[data-copiar],[data-ir-cola],[data-ir-traza],[data-tipo],[data-salir],[data-refrescar],#elegir,#otroArchivo,#cargar,#guardarTotales,#otraCarga,#valBloque,#limpiarSel,#btnPausa");
+  const t = ev.target.closest("[data-recup-validar],[data-recup-observar],[data-descartar-ret],[data-base-bbva],[data-ir-hoy],[data-ir-dia],[data-mdist],#btnModo,[data-reac-reintentar],[data-eje],[data-vista],[data-filtro],[data-sel],[data-accion],[data-cancelar],[data-confirmar],[data-tab],[data-traza],[data-copiar],[data-ir-cola],[data-ir-traza],[data-tipo],[data-salir],[data-refrescar],#elegir,#otroArchivo,#cargar,#guardarTotales,#otraCarga,#valBloque,#limpiarSel,#btnPausa");
   if (!t) return;
   if (t.hasAttribute("data-recup-validar")){ validarRecupero(t.dataset.recupValidar, true); return; }
   if (t.hasAttribute("data-recup-observar")){ validarRecupero(t.dataset.recupObservar, false); return; }
   if (t.hasAttribute("data-descartar-ret")){
     const uid = t.dataset.descartarRet, r = (S.retenidas || []).find(x => x.cliente_uid === uid); if (!r) return;
-    const nota = prompt(`¿Descartar la visita retenida de ${r.ejecutivo || r.correo} en ${r.comercio || idTxt(r.customer_id)}? Su celular la quita al sincronizar.\n\nNota (opcional):`, "");
+    const nota = await dialogo({ titulo:"¿Descartar la visita retenida?", texto:`De ${r.ejecutivo || r.correo} en ${r.comercio || idTxt(r.customer_id)}. Su celular la quita al sincronizar.`, campo:"Nota (opcional)", ok:"Descartar", peligro:true });
     if (nota === null) return;
     const { error } = await sb.rpc("v2_descartar_retenida", { p_cliente_uid: uid, p_nota: nota.trim() || null });
     if (error){ toast("No se descartó: " + error.message); return; }
@@ -2513,9 +2569,9 @@ document.addEventListener("click", async ev => {
   }
   if (t.hasAttribute("data-base-bbva")){ baseBBVA(); return; }
   if (t.hasAttribute("data-salir")){ await sb.auth.signOut(); location.reload(); return; }
-  if (t.hasAttribute("data-refrescar")){ S.bit = {}; await cargarActividad(); await cargarBase(); await cargarFbInferido(); await cargarMsiInferido(); toast("Actualizado."); pintar(); return; }
+  if (t.hasAttribute("data-refrescar")){ S.bit = {}; S.segs = {}; await cargarActividad(); await cargarBase(); await cargarFbInferido(); await cargarMsiInferido(); toast("Actualizado."); pintar(); return; }
   if (t.id === "btnPausa"){ S.pausa = !S.pausa; pintar(); return; }
-  if (t.id === "btnTema"){ cambiarTema(); return; }
+  if (t.dataset.irHoy){ irDesdeHoy(t.dataset.irHoy); return; }
   if (t.dataset.irDia){ S.vista = "validacion"; S.filtro = "todos"; S.dia = t.dataset.irDia; elegirEj(t.dataset.irEj || "todos"); S.accion = null; try { history.replaceState(null, "", "#validacion"); } catch(e){} pintar(); return; }
   if (t.dataset.reacReintentar){ if (S.reac) delete S.reac[t.dataset.reacReintentar]; pintar(); return; }
   if (t.id === "btnModo"){ S.sel = null; S.muSel = null; S.accion = null;
@@ -2523,7 +2579,7 @@ document.addEventListener("click", async ev => {
     else { const a = S._antesEje || { vista: "directorio", ej: "todos" }; S.modo = "sup"; S.vista = a.vista; if (a.filtro) S.filtro = a.filtro; if (a.dia) S.dia = a.dia; elegirEj(a.ej); }
     pintar(); return; }
   if (t.dataset.eje){ const k = t.dataset.eje; S.vista = k === "avance" ? "miavance" : k === "cartera" ? "cartera" : k === "actividad" ? "validacion" : "mapa"; if (k === "actividad"){ S.filtro = "todos"; S.dia = "periodo"; S.accion = null; } if (k === "alertas") S.muTab = "ale"; else if (k === "mapa") S.muTab = "dis"; S.muSel = null; S.sel = null; pintar(); return; }
-  if (t.dataset.vista){ S.vista = t.dataset.vista; if (t.dataset.tab) S.tab = t.dataset.tab; S.accion = null; try { history.replaceState(null, "", "#" + S.vista); } catch(e){} pintar(); return; }
+  if (t.dataset.vista){ S.carFicha = null; S.vista = t.dataset.vista; if (t.dataset.tab) S.tab = t.dataset.tab; S.accion = null; try { history.replaceState(null, "", "#" + S.vista); } catch(e){} pintar(); return; }
   if (t.dataset.filtro){ S.filtro = t.dataset.filtro; S.sel = null; S.accion = null; pintar(); return; }
   if (t.dataset.sel){ if (ev.target.closest("input")) return; S.sel = t.dataset.sel; S.accion = null; pintar(); return; }
   if (t.dataset.accion){
@@ -2542,7 +2598,7 @@ document.addEventListener("click", async ev => {
   if (t.dataset.tab){ S.tab = t.dataset.tab; pintar(); return; }
   if (t.dataset.traza){ S.traza = t.dataset.traza; pintar(); return; }
   if (t.dataset.irTraza){ S.vista = "auditoria"; S.tab = "traza"; S.traza = t.dataset.irTraza; S.busca = ""; pintar(); return; }
-  if (t.dataset.irCola){ S.vista = "validacion"; S.filtro = "todos"; S.dia = "periodo"; if (S.ej !== "todos" && (S.act.find(v => v.id === t.dataset.irCola) || {}).correo !== S.ej) elegirEj("todos"); S.sel = t.dataset.irCola; pintar(); return; }
+  if (t.dataset.irCola){ S.carFicha = null; S.vista = "validacion"; S.filtro = "todos"; S.dia = "periodo"; if (S.ej !== "todos" && (S.act.find(v => v.id === t.dataset.irCola) || {}).correo !== S.ej) elegirEj("todos"); S.sel = t.dataset.irCola; pintar(); return; }
   if (t.hasAttribute("data-copiar")){ const txt = $("#trazaTxt").value; (navigator.clipboard?.writeText(txt) || Promise.reject()).then(() => toast("Trazabilidad copiada como texto.")).catch(() => { const ta = $("#trazaTxt"); ta.style.position = "static"; ta.select(); toast("Selecciona y copia el texto."); }); return; }
   if (t.dataset.tipo){ S.carga = { tipo:t.dataset.tipo, archivo:null, filas:null, hecho:false, resultado:null }; pintar(); return; }
   if (t.id === "elegir"){ $("#archivo").click(); return; }
@@ -2581,14 +2637,173 @@ document.addEventListener("keydown", ev => {
 
 document.addEventListener("click", ev => {
   const b = ev.target.closest("[data-dirper]"); if (b){ const id = b.dataset.dirper; if (S.dirDatos && S.dirDatos[id] && S.dirDatos[id].err) delete S.dirDatos[id]; S.dirPer = id; pintar(); } });
+/* =========================================================================
+   Hoy (02/12, prototipo aprobado por Jose): bandeja «Para hacer hoy» y el día de cada ejecutivo.
+   Solo lee lo que el CRM ya tiene; ninguna tarea bloquea, descarta ni descuenta visitas.
+   ========================================================================= */
+// `ligero` (contador del menú): solo lo que suma al total; no calcula evidencia ni seguimientos en cada pintado
+function tareasHoy(ligero){
+  const perId = (S.periodo || {}).id; if (perId && !ligero) cargarSegs(perId);
+  if (S.recups === undefined){ S._recCarg = true; cargarRecupero().then(() => { S._recCarg = false; pintar(); }); }
+  const de = l => (l || []).filter(x => S.ej === "todos" || x.correo === S.ej);
+  const act = de(S.act), activas = act.filter(v => v.estado_anul !== "anulada");
+  const pend = activas.filter(v => estadoDe(v) === "pend"), anul = act.filter(v => v.estado_anul === "pendiente");
+  const evi = S.modo === "eje" || ligero ? [] : activas.filter(v => evidencia(v).falta);
+  const ret = de(S.retenidas), rec = de(S.recups).filter(x => x.paso === "entregado" || x.paso === "sigue");
+  // sin contacto (menos «dirección errada»): por comercio y ejecutivo, la última visita sin contacto sin un seguimiento remoto del mismo ejecutivo hecho después
+  const sg = ligero ? null : S.segs && perId ? S.segs[perId] : null, ultSeg = {};
+  (sg || []).forEach(r => { const k = r.correo + "|" + r.customer_id; if (!ultSeg[k] || D(r.hecho_en) > D(ultSeg[k])) ultSeg[k] = r.hecho_en; });
+  const ultSin = {}; activas.filter(v => v.con === "Nadie" && v.motivo !== "Dirección errada").forEach(v => { const k = v.correo + "|" + v.customer_id; if (!ultSin[k] || D(v.visitado_en) > D(ultSin[k].visitado_en)) ultSin[k] = v; });
+  const sinSeg = sg ? Object.entries(ultSin).filter(([k, v]) => !ultSeg[k] || D(ultSeg[k]) < D(v.visitado_en)).map(([, v]) => v) : null;
+  return { pend, anul, evi, ret, rec, sinSeg, total: pend.length + anul.length + ret.length + rec.length };
+}
+function vistaHoy(){
+  const t = tareasHoy(), hoy = hoyISO(), eje = S.modo === "eje";
+  const L = [], tarea = (n, cls, tit, sub, ir) => { if (n !== false) L.push({ n, cls, tit, sub, ir }); return ""; };
+  const fecha = new Date(hoy + "T12:00:00Z").toLocaleDateString("es-PE", { weekday:"long", day:"2-digit", month:"2-digit", timeZone:"UTC" });
+  tarea(t.ret.length, "bad", "Visitas retenidas en un celular", "El servidor las rechazó; decides si se descartan", "ret");
+  tarea(t.pend.length, "az", "Visitas por validar", "Registradas en el periodo; esperan tu revisión", "pend");
+  tarea(t.anul.length, "warn", "Pedidos de anulación", "El ejecutivo pidió anular una visita", "anul");
+  tarea(eje ? false : t.evi.length, "warn", "Posible falta de evidencia", "Viaje imposible, lejos o mismo punto · solo avisa", "evi");
+  tarea(S._recCarg ? null : t.rec.length, "az", "Recuperos por validar", "Entregados o «sigue con el POS»", "rec");
+  tarea(t.sinSeg ? t.sinSeg.length : null, "az", "Sin contacto y sin seguimiento", "Comercios sin contacto que nadie llamó ni escribió", "seg");
+  const con = L.filter(x => x.n !== 0), al = L.filter(x => x.n === 0), nTemas = con.filter(x => x.n).length, leyendo = con.some(x => x.n == null), yo = nombreCorto((S.yo && (S.yo.nombre_corto || S.yo.nombre)) || "");
+  const band = `<div class="panel hoy-panel"><div class="barra hoy-saludo"><h2>${(() => { const f = nTemas ? `${nTemas} ${nTemas === 1 ? "tema espera" : "temas esperan"} tu decisión` : leyendo ? "revisando tus pendientes…" : "todo está al día"; return yo ? esc(yo) + ", " + f : f.charAt(0).toUpperCase() + f.slice(1); })()}</h2><span class="lbl">${esc(fecha)}</span></div>
+    ${con.length ? `<div class="hoy-band">${con.map(x => `<button class="hoy-t" data-ir-hoy="${x.ir}"><span class="hoy-n num ${x.n == null ? "" : "f-" + x.cls}">${x.n == null ? "…" : x.n}</span><span><b>${x.tit}</b>${x.n == null ? "<small>Leyendo…</small>" : ""}</span></button>`).join("")}</div>` : ""}
+    ${al.length ? `<div class="hoy-aldia">Al día:${al.map(x => `<button data-ir-hoy="${x.ir}">✓ ${x.tit} <span class="hoy-n num">0</span></button>`).join("")}</div>` : ""}</div>`;
+  // El día de cada ejecutivo: visitas de hoy (no anuladas) y a quién le toca volver hoy según la fecha de su última visita
+  const ult = {}; S.act.filter(v => v.estado_anul !== "anulada").sort((x, y) => D(x.visitado_en) - D(y.visitado_en)).forEach(v => { ult[v.correo + "|" + v.customer_id] = v; });
+  const cero = '<span class="muted">0</span>';
+  const filas = S.ejecutivos.map(e => {
+    const l = S.act.filter(v => v.correo === e.correo && v.estado_anul !== "anulada" && esHoy(v)).sort((x, y) => D(x.visitado_en) - D(y.visitado_en));
+    const volver = Object.values(ult).filter(v => v.correo === e.correo && v.fecha_reagenda === hoy).length;
+    const f = eje ? 0 : l.filter(v => evidencia(v).falta).length;
+    return `<tr><td><span class="ej">${AVATAR(e)}${esc(e.nombre)}</span></td><td class="n num">${l.length || cero}</td><td class="n num">${l.filter(v => v.con !== "Nadie").length || cero}</td>
+      <td class="num">${l.length ? hh(l[0].visitado_en) : "—"}</td><td class="num">${l.length ? hh(l[l.length - 1].visitado_en) : "—"}</td><td class="n num">${volver || cero}</td>
+      ${eje ? "" : `<td>${f ? `<span class="senal r">${f} por revisar</span>` : '<span class="muted">sin señales</span>'}</td>`}
+      <td><button class="btn chico" data-ir-dia="${hoy}" data-ir-ej="${esc(e.correo)}">Ver visitas</button></td></tr>`; }).join("");
+  const dia = `<div class="panel"><div class="barra"><b>El día de cada ejecutivo</b></div>
+    <div class="tabla-wrap" style="max-height:none"><table class="datos"><thead><tr><th>Ejecutivo</th><th class="n">Visitas hoy</th><th class="n">Con contacto</th><th>Primera</th><th>Última</th><th class="n">Volver hoy</th>${eje ? "" : "<th>Evidencia</th>"}<th></th></tr></thead>
+    <tbody>${filas || `<tr><td colspan="8" class="vacio">Sin ejecutivos</td></tr>`}</tbody></table></div></div>`;
+  return band + dia;
+}
+function irDesdeHoy(k){
+  S.accion = null; S.sel = null;
+  const ir = v => { S.vista = v; try { history.replaceState(null, "", "#" + v); } catch(e){} pintar(); };
+  if (k === "pend"){ S.filtro = "pend"; S.dia = "periodo"; S.soloSenal = false; return ir("validacion"); }
+  if (k === "anul"){ const v = conEj(() => tareasHoy().anul[0]); S.filtro = "todos"; S.dia = "periodo"; S.soloSenal = false; ir("validacion"); if (v){ S.sel = v.id; pintar(); } return; }
+  if (k === "ret"){ S.filtro = "todos"; S.dia = "hoy"; return ir("validacion"); }
+  if (k === "rec"){ S.tab = "recupero"; return ir("auditoria"); }
+  if (k === "seg") return ir("seguimiento");
+  if (k === "evi"){ S.muTab = "dis"; S.dirPer = null; ir("mapa"); setTimeout(() => { const d = document.getElementById("detEvidencia"); if (d){ d.open = true; d.scrollIntoView({ block:"start" }); } }, 60); }
+}
+
+/* Diálogo dentro de la página (02/12): reemplaza prompt() y confirm() del navegador.
+   dialogo({ titulo, texto, campo, min, ok, peligro }) → Promise: el texto escrito ("" si no hay campo) o null si se cancela. */
+function dialogo(o){
+  return new Promise(res => {
+    if (dialogo._fin) dialogo._fin(null);
+    const volver = document.activeElement;
+    const min = o.min || 0, d = document.createElement("div");
+    d.id = "dlg"; d.className = "velo dlg-velo"; d.setAttribute("role", "dialog"); d.setAttribute("aria-modal", "true"); d.setAttribute("aria-labelledby", "dlgTit");
+    d.innerHTML = `<div class="dlg"><h3 id="dlgTit">${esc(o.titulo)}</h3>${o.texto ? `<p>${esc(o.texto)}</p>` : ""}
+      ${o.campo ? `<label class="dlg-lbl" for="dlgTxt">${esc(o.campo)}</label><textarea id="dlgTxt" rows="3"></textarea><small class="dlg-cnt" id="dlgCnt">${min ? `0 de ${min} caracteres como mínimo` : "Opcional"}</small>` : ""}
+      <div class="dlg-acc"><button class="btn" id="dlgNo" type="button">Cancelar</button><button class="btn ${o.peligro ? "peligro" : "p"}" id="dlgOk" type="button" ${min ? "disabled" : ""}>${esc(o.ok || "Aceptar")}</button></div></div>`;
+    const fin = v => { document.removeEventListener("keydown", tecla, true); d.remove(); dialogo._fin = null; try { if (volver && document.contains(volver)) volver.focus(); } catch(e){} res(v); };
+    const tecla = ev => {
+      if (ev.key === "Escape"){ ev.stopPropagation(); fin(null); return; }
+      if (ev.key === "Tab"){ const f = [...d.querySelectorAll("textarea,button:not([disabled])")]; if (!f.length) return; const a = f[0], z = f[f.length - 1];
+        if (ev.shiftKey && document.activeElement === a){ ev.preventDefault(); z.focus(); } else if (!ev.shiftKey && document.activeElement === z){ ev.preventDefault(); a.focus(); } else if (!d.contains(document.activeElement)){ ev.preventDefault(); a.focus(); } } };
+    dialogo._fin = fin;
+    document.addEventListener("keydown", tecla, true);
+    document.body.appendChild(d);
+    const txt = d.querySelector("#dlgTxt"), ok = d.querySelector("#dlgOk");
+    if (txt) txt.addEventListener("input", () => { const n = txt.value.trim().length; if (min){ ok.disabled = n < min; d.querySelector("#dlgCnt").textContent = `${n} de ${min} caracteres como mínimo`; } });
+    d.addEventListener("click", ev => { if (ev.target === d || ev.target.id === "dlgNo") fin(null); if (ev.target.id === "dlgOk" && !ok.disabled) fin(txt ? txt.value.trim() : ""); });
+    (txt || ok).focus();
+  });
+}
+
+/* Configuración (02/12, pedido de Jose): enviar a un ejecutivo el enlace para crear una clave nueva.
+   Usa el mismo envío de «¿Olvidaste tu contraseña?»: el correo le llega al ejecutivo y el enlace dura 60 minutos.
+   El CRM nunca ve ni guarda la clave. */
+// El enlace siempre lleva al link oficial (su dirección está permitida en Supabase), aunque Jose lo envíe desde otra copia.
+const URL_CLAVE = "https://crm-bbva-peru-qa.mystratis.com/escritorio/";
+const ROLES_USU = [["Ejecutivo","Ejecutivo · celular"],["Manager","Manager · celular y escritorio"],["Analista","Analista · celular y escritorio"]];
+function vistaConfig(){
+  const L = (S.usuarios || []).filter(u => u.correo && (!S.yo || u.correo !== S.yo.correo));
+  const n = S.nuevoUsu || {};
+  return `<div class="panel" style="margin-bottom:16px"><div class="barra"><b>Clave de acceso</b></div>
+    <table class="datos"><thead><tr><th>Usuario</th><th>Perfil</th><th>Correo</th><th></th></tr></thead><tbody>
+    ${L.map(u => { const e = ejDe(u.correo), env = S._resetEnv && S._resetEnv[u.correo];
+      return `<tr><td><span class="ej">${u.rol === "Ejecutivo" ? AVATAR(e) : `<span class="avatar" style="background:var(--marca)">${esc(iniciales(u.nombre_corto || u.nombre))}</span>`}${esc(u.nombre)}</span></td><td>${esc(u.rol)}</td><td>${esc(u.correo)}</td>
+      <td class="n"><button class="btn chico" data-reset-clave="${esc(u.correo)}" ${env ? "disabled" : ""}>${env ? "Enlace enviado" : "Enviar enlace de clave nueva"}</button></td></tr>`; }).join("") || `<tr><td colspan="4" class="vacio">Sin usuarios.</td></tr>`}
+    </tbody></table></div>
+  ${S.puedeCrear === undefined ? (cargarPuedeCrear(), "") : !S.puedeCrear ? "" : `<div class="panel"><div class="barra"><b>Crear usuario</b></div>
+    <form class="dom-form" id="fUsu" autocomplete="off">
+      <label>Nombre completo<input id="uNom" required maxlength="80" value="${esc(n.nombre || "")}"></label>
+      <label>Nombre corto<input id="uCorto" maxlength="30" placeholder="Como aparece en el CRM" value="${esc(n.nombre_corto || "")}"></label>
+      <label>Correo<input id="uCorreo" type="email" required value="${esc(n.correo || "")}"></label>
+      <label>Perfil<select id="uRol">${ROLES_USU.map(([k, t]) => `<option value="${k}" ${n.rol === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <div style="display:flex;align-items:flex-end"><button class="btn p" type="submit" ${S._creandoUsu ? "disabled" : ""}>${S._creandoUsu ? "Creando…" : "Crear y enviar invitación"}</button></div>
+    </form></div>`}`;
+}
+// Solo quien está en v2_creadores_usuarios ve «Crear usuario» (03/12: hoy, solo Jose). Si la función aún no existe, no se muestra.
+async function cargarPuedeCrear(){ S.puedeCrear = null; const r = await sb.rpc("v2_puede_crear_usuarios"); S.puedeCrear = !r.error && r.data === true; pintar(); }
+document.addEventListener("submit", async ev => {
+  if (ev.target.id !== "fUsu") return; ev.preventDefault();
+  const d = { nombre: $("#uNom").value.trim(), nombre_corto: $("#uCorto").value.trim(), correo: $("#uCorreo").value.trim().toLowerCase(), rol: $("#uRol").value };
+  S.nuevoUsu = d;
+  if ((S.usuarios || []).some(u => u.correo === d.correo)){ toast("Ese correo ya está en el CRM."); return; }
+  const esc2 = d.rol === "Ejecutivo" ? "Entra solo al celular." : "Entra al celular y al escritorio.";
+  if (await dialogo({ titulo:`¿Crear a ${d.nombre} como ${d.rol}?`, texto:`${esc2} Le llega una invitación a ${d.correo} para crear su clave.`, ok:"Crear y enviar" }) === null) return;
+  S._creandoUsu = true; pintar();
+  const { data, error } = await sb.functions.invoke("v2-crear-usuario", { body: d });
+  S._creandoUsu = false;
+  const msg = error ? ((data && data.error) || (error.context && (await error.context.json().catch(() => ({}))).error) || error.message) : null;
+  if (msg){ toast("No se creó: " + msg); pintar(); return; }
+  toast(`${d.nombre} creado. Le llegó la invitación.`); S.nuevoUsu = null;
+  const us = await sb.from("usuarios").select("correo,nombre,nombre_corto,rol,activo").eq("activo", true).order("nombre");
+  if (!us.error){ S.usuarios = us.data || []; }
+  pintar();
+});
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-reset-clave]"); if (!b) return;
+  const correo = b.dataset.resetClave, u = (S.usuarios || []).find(x => x.correo === correo); if (!u) return; const e = { nombre: u.nombre };
+  if (await dialogo({ titulo:`¿Enviar a ${e.nombre} el enlace para una clave nueva?`, texto:`Le llega un correo a ${correo}. El enlace dura 60 minutos; su clave actual sigue funcionando hasta que cree la nueva.`, ok:"Enviar enlace" }) === null) return;
+  const { error } = await sb.auth.resetPasswordForEmail(correo, { redirectTo: URL_CLAVE });
+  if (error){ toast("No se envió: " + error.message); return; }
+  (S._resetEnv ||= {})[correo] = true; toast("Enlace enviado a " + e.nombre + "."); pintar();
+});
+
+/* Tiempo real (02/12): vuelve a leer todo lo que muestra el escritorio; las cachés por periodo se vacían para que se pidan de nuevo */
+async function refrescarTodo(silencio){
+  if (S._refrescando || !S.yo) return; S._refrescando = true;
+  try {
+    S.bit = {}; S.segs = {}; S.reac = {}; S.recups = undefined; S.cierres = null;
+    await Promise.all([cargarActividad(true), cargarBase(), cargarRetenidas(), cargarFbInferido(), cargarMsiInferido(), cargarAvance()]);
+    S._todoEn = Date.now();
+  } finally { S._refrescando = false; }
+  if (!silencio) toast("Datos al día.");
+  // si se está escribiendo en un campo o hay un diálogo abierto, no se repinta: los datos nuevos salen en el próximo pintado
+  const ae = document.activeElement;
+  if (document.getElementById("dlg") || (ae && ae.closest && ae.closest("#contenido") && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))) return;
+  pintar();
+}
+
 /* ---------- arranque ---------- */
 (async function(){
-  try { const h = location.hash.replace("#",""); if (["directorio","resumen","tiempos","reporte","validacion","cartera","seguimiento","bloques","equipo","mapa","cierres","cargas"].includes(h)) S.vista = h; } catch(e){}
-  if (/type=recovery/.test(location.hash)) S.nuevaClave = {};   // llega por el enlace del correo de recuperación
+  let abierto = false; try { abierto = sessionStorage.getItem("stratis-esc-abierto") === "1"; sessionStorage.setItem("stratis-esc-abierto", "1"); } catch(e){}
+  try { const h = location.hash.replace("#",""); if (abierto && ["hoy","config","directorio","resumen","tiempos","reporte","validacion","cartera","seguimiento","bloques","equipo","mapa","cierres","cargas"].includes(h)) S.vista = h; } catch(e){}
+  let faltaClave = false; try { faltaClave = localStorage.getItem("stratis-falta-clave") === "1"; } catch(e){}
+  if (/type=(recovery|invite)/.test(HASH0 + location.hash)){ S.nuevaClave = {}; try { localStorage.setItem("stratis-falta-clave", "1"); } catch(e){} }
   const { data } = await sb.auth.getSession();
   S.sesion = data.session || null;
+  // abrió el enlace, cerró sin crear la clave y volvió con la sesión del enlace: primero la clave. Sin sesión, la marca no sirve y se borra.
+  if (!S.nuevaClave && faltaClave){ if (S.sesion) S.nuevaClave = {}; else try { localStorage.removeItem("stratis-falta-clave"); } catch(e){} }
   sb.auth.onAuthStateChange((ev, ses) => { if (ev === "PASSWORD_RECOVERY"){ S.sesion = ses || S.sesion; S.nuevaClave = S.nuevaClave || {}; pintar(); } else if (ev === "SIGNED_OUT"){ S.sesion = null; S.yo = null; pintar(); } else if (ses) S.sesion = ses; });
-  if (S.sesion) cargar(); else { S.cargando = false; pintar(); }
+  // 02/12: con el enlace de clave nueva no se carga el CRM: primero crea su clave («Entrar al CRM» carga después y ahí se valida el acceso)
+  if (S.sesion && !S.nuevaClave) cargar(); else { S.cargando = false; pintar(); }
 })();
 
 // Presentación y reporte para directorio: eliminados (Jose, 26/11/2026). Quedan en el historial de git.
@@ -2603,5 +2818,16 @@ document.addEventListener("change", ev => { if (ev.target.id !== "cabPer") retur
   S.dirPer = id; S.mPer = id; S.uPer = id; S.mDist = null; S.mVista = null; S.mEnfocar = null; S.mDia = ""; S.mFr = ""; S.muSel = null; S.muVista = null; S.uSel = null; S.alSel = null;
   if (S.periodo && id !== S.periodo.id) S.mRango = "periodo"; pintar(); });
 document.addEventListener("change", ev => { if (ev.target.id !== "muEj") return; S.muSel = null; S.muVista = null; elegirEj(ev.target.value); });
-document.addEventListener("change", ev => { const i = ev.target.id; if (i === "carEst") S.carEst = ev.target.value; else if (i === "carQ") S.carQ = ev.target.value; else return; pintar(); });
+document.addEventListener("change", ev => { const i = ev.target.id; if (i === "carQ") S.carQ = ev.target.value; else return; pintar(); });
+document.addEventListener("click", ev => {
+  const t = ev.target.closest("[data-car-est],[data-car-ord],[data-car-ficha],[data-car-cerrar]"); if (!t) return;
+  if (t.hasAttribute("data-car-est")){ S.carEst = t.dataset.carEst; pintar(); return; }
+  if (t.dataset.carOrd){ const k = t.dataset.carOrd; S.carDir = (S.carOrd || "com") === k ? -(S.carDir || 1) : 1; S.carOrd = k; pintar(); return; }
+  if (t.hasAttribute("data-car-cerrar")){ cerrarFichaCartera(); return; }
+  if (t.dataset.carFicha){ S.carFicha = t.dataset.carFicha; pintar(); const b = document.querySelector(".cdrawer [data-car-cerrar]"); if (b) b.focus(); }
+});
+document.addEventListener("keydown", ev => {
+  if (ev.key === "Escape" && S.carFicha && !document.getElementById("dlg")){ cerrarFichaCartera(); return; }
+  if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches && ev.target.matches("tr[data-car-ficha]")){ ev.preventDefault(); ev.target.click(); }
+});
 document.addEventListener("click", ev => { if (!ev.target.closest("[data-reintentar-cierres]")) return; if (S.cierres) S.cierres.t = 0; cargarCierres(); pintar(); });

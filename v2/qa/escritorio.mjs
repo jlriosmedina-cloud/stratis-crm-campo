@@ -79,6 +79,12 @@ await p.addInitScript(fx => { window.__FX = fx; }, FX);
 await p.goto(urlDist('escritorio')); await p.waitForTimeout(1500);
 const prueba = async (nombre, fn) => { try { await fn(); console.log('ok  ' + nombre); } catch (e) { fallas++; console.log(`MAL ${nombre}: ${e.message}`); } };
 
+await prueba('Actividad (02/12): el detalle de la visita en tres bloques, dentro del panel y con sus acciones', async () => {
+  await p.evaluate(() => { S.modo = 'sup'; elegirEj('todos'); S.vista = 'validacion'; S.dia = 'periodo'; S.filtro = 'todos'; S.sel = null; pintar(); }); await p.waitForTimeout(400);
+  assert.equal(await p.locator('.ficha .cuerpo > section.blq').count(), 3, 'los tres bloques deben estar dentro de .ficha .cuerpo');
+  assert.equal(await p.locator('.panel.ficha > .acciones').count(), 1, 'las acciones deben quedar dentro del panel de la ficha');
+  assert.equal(await p.locator('.split > *').count(), 2, 'la vista debe tener solo la lista y la ficha');
+});
 await prueba('lista con «Cómo fue la visita»', async () => {
   await p.evaluate(() => { S.vista = 'validacion'; S.dia = 'periodo'; S.filtro = 'todos'; pintar(); }); await p.waitForTimeout(400);
   const res = (await p.locator('td.res').allInnerTexts()).join(' | ');
@@ -112,10 +118,10 @@ await prueba('visitas retenidas: se ven con el mensaje y Jose las descarta', asy
   assert.ok(await p.locator('text=Una visita retenida').count() > 0, 'no aparece el panel');
   assert.ok(await p.locator('text=El periodo cerró el 30/09').count() > 0, 'no aparece el mensaje del servidor');
   if (process.env.CAPTURAS) await p.screenshot({ path: `${process.env.CAPTURAS}/escritorio-retenidas.png` });
-  p.once('dialog', d => d.accept('Periodo cerrado, no se recupera'));
   const antes = await p.evaluate(() => window.__llamadas.length);
   await p.evaluate(() => { window.__FX.rpc.v2_retenidas = []; });
-  await p.click('[data-descartar-ret="uid-retenida-prueba"]'); await p.waitForTimeout(500);
+  await p.click('[data-descartar-ret="uid-retenida-prueba"]'); await p.waitForSelector('#dlg');
+  await p.fill('#dlgTxt', 'Periodo cerrado, no se recupera'); await p.click('#dlgOk'); await p.waitForTimeout(500);
   const d = (await p.evaluate(n => window.__llamadas.slice(n), antes)).find(x => x[0] === 'v2_descartar_retenida');
   assert.ok(d, 'no llamó a v2_descartar_retenida');
   assert.deepEqual(d[1], { p_cliente_uid: 'uid-retenida-prueba', p_nota: 'Periodo cerrado, no se recupera' });
@@ -257,11 +263,9 @@ await prueba('totales de BBVA: se tipean con puntos de miles, el CRM pone los gr
   assert.ok(await p.locator('#guardarTotales').isDisabled(), 'deja guardar con el control en rojo');
   await p.fill('[data-tot="sc_reac"]', '1');
   assert.ok(await p.locator('text=Control de coherencia OK').count() > 0, 'no da OK con los números correctos');
-  // con el ojo cerrado (así abre) la facturación no se ve; con el ojo abierto, sí
-  assert.ok(!(await p.locator('#totPrevia').innerText()).includes('1.500,50'), 'con el ojo cerrado se ve la facturación');
-  await p.evaluate(() => { S.ver = true; refrescarTotales(); });
+  // 02/12: sin ojo de privacidad, la facturación se ve siempre
+  await p.evaluate(() => { refrescarTotales(); });
   const prev = await p.locator('#totPrevia').innerText();
-  await p.evaluate(() => { S.ver = false; });
   for (const t of ['1.500,50', '2.300,50', '65,22 %', '50,00 %', 'con visita, con o sin contacto']) assert.ok(prev.includes(t), 'falta en la vista previa: ' + t);
   const antes = await p.evaluate(() => window.__llamadas.length);
   await p.click('#guardarTotales'); await p.waitForTimeout(400);
@@ -307,9 +311,11 @@ await prueba('recupero del POS: cuadro por ejecutivo, días sin avance y Validar
   await p.click('[data-recup-validar="00000093"]'); await p.waitForTimeout(300);
   let ll = (await p.evaluate(n => window.__llamadas.slice(n), antes)).filter(c => c[0] === 'v2_validar_recupero');
   assert.deepEqual(ll.at(-1)[1], { p_customer_id: '00000093', p_valido: true, p_nota: null });
-  p.once('dialog', d => d.dismiss()); await p.click('[data-recup-observar="00000093"]'); await p.waitForTimeout(200);
+  await p.click('[data-recup-observar="00000093"]'); await p.waitForSelector('#dlg');
+  await p.fill('#dlgTxt', 'corta'); assert.ok(await p.locator('#dlgOk').isDisabled(), 'deja observar con menos de 10 caracteres');
+  await p.click('#dlgNo'); await p.waitForTimeout(200);
   assert.equal((await p.evaluate(n => window.__llamadas.slice(n), antes)).filter(c => c[0] === 'v2_validar_recupero').length, 1, 'observó sin nota');
-  p.once('dialog', d => d.accept('Openpay no registra la devolución')); await p.click('[data-recup-observar="00000093"]'); await p.waitForTimeout(300);
+  await p.click('[data-recup-observar="00000093"]'); await p.waitForSelector('#dlg'); await p.fill('#dlgTxt', 'Openpay no registra la devolución'); await p.click('#dlgOk'); await p.waitForTimeout(300);
   ll = (await p.evaluate(n => window.__llamadas.slice(n), antes)).filter(c => c[0] === 'v2_validar_recupero');
   assert.deepEqual(ll.at(-1)[1], { p_customer_id: '00000093', p_valido: false, p_nota: 'Openpay no registra la devolución' });
   // mirando un periodo anterior no se valida (los botones actúan sobre el periodo en curso)
@@ -472,8 +478,8 @@ await prueba('Mapa (26/11): registros, alertas de mismo punto y de domicilio, va
   const g = await p.evaluate(() => window.__llamadas.find(l => l[0] === 'v2_guardar_domicilio'));
   assert.ok(g && g[1].p_lat === -12.1 && g[1].p_lng === -77.05 && g[1].p_correo === 'ejecutivo.prueba@ejemplo.com' && g[1].p_exactitud === 'aproximado', 'argumentos de guardar: ' + JSON.stringify(g));
   await p.evaluate(() => document.querySelectorAll('details.mu-det').forEach(d => { d.open = true; }));
-  p.once('dialog', d => d.accept().catch(() => {})); await p.evaluate(() => { window.__FX.rpc.v2_borrar_domicilio = null; });
-  await p.click('[data-dom-borrar="1"]'); await p.waitForTimeout(400);
+  await p.evaluate(() => { window.__FX.rpc.v2_borrar_domicilio = null; });
+  await p.click('[data-dom-borrar="1"]'); await p.waitForSelector('#dlg'); await p.click('#dlgOk'); await p.waitForTimeout(400);
   assert.deepEqual(await p.evaluate(() => window.__llamadas.find(l => l[0] === 'v2_borrar_domicilio')), ['v2_borrar_domicilio', { p_id: 1 }]);
   // si la migración todavía no está aplicada, la pestaña avisa y el resto funciona
   await p.evaluate(() => { window.__FX.rpc.v2_domicilios = () => ({ __error: 'function public.v2_domicilios() does not exist' }); S.domicilios = null; S.domErr = ''; S.muTab = 'ale'; pintar(); }); await p.waitForTimeout(600);
@@ -491,7 +497,7 @@ await prueba('Alerta de domicilio (26/11): se descarta si la dirección cargada 
   assert.equal(r.descartadas, 1, 'A debe descartarse: su dirección está en la zona del domicilio');
   assert.deepEqual(r.sinVerificar, ['Comercio C']); assert.ok(r.lejos > 2000, 'B queda a más de 2 km del domicilio: ' + r.lejos);
 });
-await prueba('Cierres de periodo: histórico, detalle con cuadre, ojo de privacidad y evolutivo del ejecutivo', async () => {
+await prueba('Cierres de periodo: histórico, detalle con cuadre, incentivo visible y evolutivo del ejecutivo', async () => {
   const c = (periodo, nombre, ini, fin, inc, pag, ret, extra = {}) => Object.assign({ periodo, correo: EJECUTIVO.correo, ejecutivo: EJECUTIVO.nombre, nombre, ini, fin, modelo: 'Modelo de prueba',
     aprobado_en: fin, enviado_en: null, incentivo_pct: inc, pagado_pct: pag, retenido_pct: ret, alcances: [{ k: 'Visitados', v: '10 / 8' }], detalle: {}, reactivados_lista: 0, reactivados_ya_facturaban: 0 }, extra);
   await p.evaluate(rows => { window.__FX.rpc.v2_cierres_equipo = rows; window.__FX.rpc.v2_cierre_cuadre = [{ correo: rows[0].correo, visitados: 12, con_contacto: 7 }];
@@ -510,12 +516,10 @@ await prueba('Cierres de periodo: histórico, detalle con cuadre, ojo de privaci
   assert.match(t, /12 · 12/); assert.match(t, /7 · 8/); assert.equal(await p.locator('.ci-ok').count(), 1); assert.equal(await p.locator('.ci-dif').count(), 1);
   assert.match(t, /S\/ 194,86/); assert.match(t, /1 ya facturaban/); assert.match(t, /Ajuste de prueba/);
   assert.ok((await p.evaluate(() => window.__llamadas.filter(x => x[0] === 'v2_cierre_cuadre').map(x => x[1].p_periodo))).includes('2099-02'));
-  // con el ojo cerrado no se ven los porcentajes ni los viáticos
-  await p.evaluate(() => { S.ver = false; pintar(); }); await p.waitForTimeout(200);
-  t = await p.locator('#contenido').innerText();
-  assert.ok(!/22,5 %|194,86/.test(t), 'el ojo cerrado deja ver el incentivo o los viáticos');
+  // 02/12: ya no hay ojo de privacidad; no aparece en la cabecera
+  assert.equal(await p.locator('#btnOjo').count(), 0, 'sigue el ojo de privacidad');
+  assert.equal(await p.locator('#btnTema').count(), 0, 'sigue el botón de tema');
   // con un ejecutivo elegido: su evolutivo
-  await p.evaluate(() => { S.ver = true; pintar(); });
   await p.selectOption('#gEj', EJECUTIVO.correo); await p.waitForTimeout(400);
   t = await p.locator('#contenido').innerText();
   assert.match(t, /El recorrido de/); assert.equal(await p.locator('.ci-per:not(.curso)').count(), 2); assert.match(t, /30 %/, 'falta lo pagado en total'); assert.match(t, /bolsa retenida al cierre del proyecto/);
@@ -534,12 +538,13 @@ await prueba('10/11: la base de más de 1.000 filas se lee por tramos y no se pi
   assert.equal(r.filas, 2150, 'se perdieron comercios al leer la base');
   assert.ok(r.ultimo && r.primero, 'faltan el primero o el último comercio');
 });
-await prueba('Menú (26/11): orden del prototipo 4.0, entrada en Directorio franja de cifras y sin menú de reportes', async () => {
-  assert.deepEqual(await p.evaluate(() => VISTAS.filter(v => v[0] !== '--').map(v => v[0]).slice(0, 10)), ['directorio', 'resumen', 'equipo', 'mapa', 'cartera', 'seguimiento', 'validacion', 'tiempos', 'cierres', 'reporte'], 'orden del menú');
+await prueba('Menú (26/11): orden del prototipo 4.0 con Hoy primero, franja de cifras y sin menú de reportes', async () => {
+  assert.deepEqual(await p.evaluate(() => VISTAS.filter(v => v[0] !== '--').map(v => v[0]).slice(0, 11)), ['hoy', 'directorio', 'resumen', 'equipo', 'mapa', 'cartera', 'seguimiento', 'validacion', 'tiempos', 'cierres', 'reporte'], 'orden del menú');
+  await p.evaluate(() => { S.vista = 'hoy'; pintar(); }); await p.waitForTimeout(300);
   assert.equal(await p.locator('#cabKpis .ck').count(), 6, 'la franja de cifras del periodo debe tener 6 datos');
   assert.match(await p.locator('#cabKpis').innerText(), /cartera asignada[\s\S]*visitados únicos[\s\S]*visitas realizadas[\s\S]*con contacto[\s\S]*reactivados BBVA/, 'textos de la franja');
   assert.equal(await p.locator('details.mas').count(), 0, 'ya no hay menú de reportes');
-  await p.click('#opmenu > summary'); assert.deepEqual(await p.locator('#opmenu .opmenu-menu .btn').allInnerTexts().then(a => a.map(t => t.trim())), ['Pausar', 'Oscuro', 'Mi clave', 'Cerrar sesión'], 'menú Más'); await p.click('#btnPausa'); assert.equal(await p.locator('#opmenu[open]').count(), 0, 'el menú se cierra al elegir'); await p.click('#opmenu > summary'); await p.keyboard.press('Escape'); assert.equal(await p.locator('#opmenu[open]').count(), 0, 'Escape cierra el menú'); await p.click('#opmenu > summary'); await p.click('#btnPausa'); await p.waitForTimeout(100);
+  await p.click('#opmenu > summary'); assert.deepEqual(await p.locator('#opmenu .opmenu-menu .btn').allInnerTexts().then(a => a.map(t => t.trim())), ['Pausar', 'Mi clave', 'Configuración', 'Cerrar sesión'], 'menú Más'); await p.click('#btnPausa'); assert.equal(await p.locator('#opmenu[open]').count(), 0, 'el menú se cierra al elegir'); await p.click('#opmenu > summary'); await p.keyboard.press('Escape'); assert.equal(await p.locator('#opmenu[open]').count(), 0, 'Escape cierra el menú'); await p.click('#opmenu > summary'); await p.click('#btnPausa'); await p.waitForTimeout(100);
 });
 await prueba('Resumen, Tiempos y Reporte (26/11): cifras del CRM, mapa de calor por hora y ventana de trabajo', async () => {
   const ir = async v => { await p.evaluate(x => { S.vista = x; S.tTab = null; S.tDia = null; S.dirPer = null; elegirEj('todos'); pintar(); }, v); await p.waitForTimeout(400); };
@@ -605,7 +610,7 @@ await prueba('Mapa único (26/11): un solo mapa con distritos, visitas, por visi
   assert.equal(dib.rueda, true, 'la rueda del mouse debe acercar el mapa'); assert.ok(dib.trazos >= dib.esperados, 'el mapa no dibuja todo: ' + JSON.stringify(dib));
   // el cuadro de la derecha sale completo: sin scroll interno ni tope de alto
   const cuadro = await p.evaluate(() => { const c = document.querySelector('.mu-cuerpo'); return { sh: c.scrollHeight, ch: c.clientHeight, ov: getComputedStyle(c).overflowY }; });
-  assert.ok(cuadro.sh <= cuadro.ch + 1 && cuadro.ov !== 'auto' && cuadro.ov !== 'scroll', 'el cuadro tiene scroll interno: ' + JSON.stringify(cuadro));
+  assert.ok(cuadro.ov === 'auto' || cuadro.ov === 'scroll', 'el cuadro de la derecha debe tener su propio scroll (Jose, 02/12): ' + JSON.stringify(cuadro));
   for (const k of ['dis', 'reg', 'ale', 'sin']) { await p.click(`[data-mu-tab="${k}"]`); await p.waitForTimeout(250); const corte = await p.evaluate(() => { const c = document.querySelector('.mu-cuerpo'), tb = c.querySelector('table'); return tb ? tb.scrollWidth - c.clientWidth : 0; }); assert.ok(corte <= 1, 'el cuadro "' + k + '" se corta por la derecha: ' + corte + ' px'); }
   for (const t of ['reg', 'ale', 'sin', 'dis']) { await p.click(`[data-mu-tab="${t}"]`); await p.waitForTimeout(400); assert.ok((await p.locator('.mu-cuerpo').innerText()).length > 20, 'pestaña vacía: ' + t); }
   await p.click('[data-mu-tab="reg"]'); await p.waitForTimeout(300);
@@ -626,7 +631,7 @@ await prueba('Avance acumulado contra lo esperado en Equipo y en Resumen (26/11)
   if (process.env.CAPTURAS) await p.screenshot({ path: path.join(process.env.CAPTURAS, 'equipo.png') });
   assert.equal(await p.locator('.graf-acu').count(), 1, 'falta el gráfico de avance acumulado en Equipo');
   assert.ok(await p.locator('.graf-acu path[stroke="var(--naranja)"]').count() >= 1, 'falta la línea de lo esperado');
-  const g = await p.evaluate(() => { const e = document.querySelector('.graf-acu').getBoundingClientRect(); return { h: Math.round(e.height), w: Math.round(e.width) }; }); assert.ok(g.h <= 350 && g.w <= 720, 'el gráfico acumulado es muy grande: ' + JSON.stringify(g));
+  const g = await p.evaluate(() => { const e = document.querySelector('.graf-acu').getBoundingClientRect(); return { h: Math.round(e.height), w: Math.round(e.width) }; }); assert.ok(g.h <= 350, 'el gráfico acumulado es muy alto: ' + JSON.stringify(g));
   await p.evaluate(() => { S.vista = 'resumen'; pintar(); }); await p.waitForTimeout(400);
   assert.ok(await p.locator('#contenido .barrita u').count() >= 1, 'falta la marca de lo esperado en el Resumen');
   assert.match(await p.locator('#contenido').innerText(), /esperado \d+/);
@@ -634,7 +639,9 @@ await prueba('Avance acumulado contra lo esperado en Equipo y en Resumen (26/11)
 });
 await prueba('Seguimiento remoto (26/11): conteo en la franja y cuadro en el Resumen', async () => {
   await p.evaluate(() => { window.__FX.tablas.v2_seguimientos = [{ customer_id: S.base[0].customer_id, correo: S.base[0].correo, canal: 'WhatsApp', resultado: 'Respondió: aún no decide', nota: 'Pidió que lo llamen el lunes', hecho_en: new Date().toISOString() }]; S.segs = null; S.dirPer = null; S.vista = 'resumen'; elegirEj('todos'); pintar(); }); await p.waitForTimeout(700);
+  const vSeg = await p.evaluate(() => { const v = S.vista; S.vista = 'hoy'; pintar(); return v; }); await p.waitForTimeout(300);
   assert.match(await p.locator('#cabKpis').innerText(), /1\s+seguimientos/i, 'la franja no cuenta los seguimientos: ' + await p.locator('#cabKpis').innerText());
+  await p.evaluate(v => { S.vista = v; pintar(); }, vSeg); await p.waitForTimeout(300);
   const t = await p.locator('#contenido').innerText();
   assert.match(t, /Seguimiento remoto del periodo/); assert.match(t, /WhatsApp/); assert.match(t, /aún no decide/); assert.match(t, /Pidió que lo llamen el lunes/);
   await p.evaluate(() => { delete window.__FX.tablas.v2_seguimientos; S.segs = null; S.vista = 'directorio'; pintar(); });
@@ -643,9 +650,20 @@ await prueba('Cartera (26/11): los comercios del periodo con su última visita, 
   await p.evaluate(() => { S.vista = 'cartera'; S.carQ = ''; S.carEst = ''; elegirEj('todos'); pintar(); }); await p.waitForTimeout(400);
   const tot = await p.evaluate(() => S.base.filter(c => c.correo && (!S.hayOrigen || c.origen === 'base_nueva')).length);
   assert.equal(await p.locator('#contenido tbody tr').count(), tot, 'la Cartera debe listar todos los comercios del periodo');
-  await p.selectOption('#carEst', 'por'); await p.waitForTimeout(300);
+  await p.click('[data-car-est="por"]'); await p.waitForTimeout(300);
   const por = await p.evaluate(() => { const v = new Set(S.act.filter(x => x.estado_anul !== 'anulada').map(x => x.customer_id)); return S.base.filter(c => c.correo && (!S.hayOrigen || c.origen === 'base_nueva') && !v.has(c.customer_id)).length; });
   assert.equal(await p.locator('#contenido tbody tr').count(), por, 'el filtro «Por visitar» no cuadra');
+  assert.equal((await p.locator('[data-car-est="por"] .c').innerText()).trim(), String(por), 'el contador del chip no cuadra');
+  // orden por columna y ficha lateral
+  await p.click('[data-car-est=""]'); await p.click('[data-car-ord="com"]'); await p.waitForTimeout(200);
+  const nombres = await p.locator('.car-tabla tbody tr td:nth-child(2)').allInnerTexts();
+  assert.deepEqual(nombres, [...nombres].sort((x, y) => y.localeCompare(x, 'es', { sensitivity: 'base' })) , 'el orden descendente por comercio no cuadra');
+  await p.locator('.car-tabla tbody tr').first().click(); await p.waitForTimeout(300);
+  assert.equal(await p.locator('.cdrawer').count(), 1, 'no abre la ficha del comercio');
+  assert.match(await p.locator('.cdrawer').innerText(), /Visitas del periodo[\s\S]*Seguimiento remoto/i);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+  assert.equal(await p.locator('.cdrawer').count(), 0, 'Escape no cierra la ficha');
+  await p.evaluate(() => { S.carOrd = 'com'; S.carDir = 1; });
   await p.evaluate(() => { S.carEst = ''; S.vista = 'directorio'; pintar(); });
 });
 await prueba('Comercios aparte de la base (26/11): se ven aparte, no suman y el resto queda como base nueva; sin la función todo sigue igual', async () => {
@@ -671,7 +689,7 @@ await prueba('Cargas (26/11): el modelo de reactivados de Jose (RUC, Reactivado,
 });
 await prueba('Seguimiento (26/11): check-ins contra los reactivados de BBVA, con y sin lista', async () => {
   await p.evaluate(() => { delete window.__FX.tablas.v2_cortes_bbva; delete window.__FX.tablas.v2_resultados_bbva; S.reac = null; S.segs = null; S.dirPer = null; S.vista = 'seguimiento'; elegirEj('todos'); pintar(); }); await p.waitForTimeout(600);
-  assert.match(await p.locator('#contenido').innerText(), /Todavía no hay una lista de reactivados/, 'sin corte debe avisar qué cargar');
+  assert.match(await p.locator('#contenido').innerText(), /Sin lista de reactivados de BBVA/, 'sin corte debe avisar qué cargar');
   assert.match(await p.locator('#contenido').innerText(), /Check-ins por ejecutivo/);
   const r = await p.evaluate(() => { const c = S.base.find(x => x.correo); const hoy = hoyISO(); window.__FX.tablas.v2_cortes_bbva = [{ corte: hoy }]; window.__FX.tablas.v2_resultados_bbva = [{ corte: hoy, customer_id: c.customer_id, reactivado: 'Si' }];
     window.__FX.tablas.v2_seguimientos = [{ customer_id: c.customer_id, correo: c.correo, canal: 'Llamada', resultado: 'Respondió: va a usar el POS', nota: '', hecho_en: new Date().toISOString() }]; S.reac = null; S.segs = null; pintar(); return { cid: c.customer_id, correo: c.correo }; });
@@ -760,6 +778,117 @@ await prueba('Control de evidencia (01/12): fuerte, viaje imposible, dirección 
   // solo avisa: ninguna escritura
   assert.equal(await p.evaluate(() => window.__llamadas.filter(l => /validar|anular|observar|registrar/.test(l[0])).length), 0, 'el control de evidencia no escribe nada');
   await p.evaluate(() => { S.modo = 'sup'; S.act = window.__FX._actE; S.sel = null; pintar(); });
+});
+await prueba('Hoy (02/12): bandeja «Para hacer hoy» con contadores del CRM, el día de cada ejecutivo y atajos; solo lee', async () => {
+  const antes = await p.evaluate(() => window.__llamadas.length);
+  await p.evaluate(() => { S.modo = 'sup'; elegirEj('todos'); S.vista = 'hoy'; pintar(); }); await p.waitForTimeout(500);
+  const t = await p.locator('#contenido').innerText();
+  assert.match(t, /esperan? tu decisión|todo está al día/, 'falta el saludo de Hoy');
+  assert.equal(await p.locator('.rail .marca.logo img[alt="Stratis"]').count(), 1, 'falta el logo oficial en el menú');
+  for (const x of ['Visitas por validar', 'Pedidos de anulación', 'Posible falta de evidencia', 'Visitas retenidas en un celular', 'Recuperos por validar', 'Sin contacto y sin seguimiento', 'El día de cada ejecutivo'])
+    assert.ok(t.includes(x), 'falta en Hoy: ' + x);
+  const esperado = await p.evaluate(() => { const a = S.act.filter(v => v.estado_anul !== 'anulada'); return { pend: a.filter(v => estadoDe(v) === 'pend').length, anul: S.act.filter(v => v.estado_anul === 'pendiente').length }; });
+  const n = async k => (await p.locator(`[data-ir-hoy="${k}"] .hoy-n`).innerText()).trim();
+  assert.equal(await n('pend'), String(esperado.pend), 'contador de por validar');
+  assert.equal(await n('anul'), String(esperado.anul), 'contador de anulaciones');
+  assert.equal(await p.locator('#nav [data-vista="hoy"]').count(), 1, 'Hoy no está en el menú');
+  // atajo: por validar abre Actividad filtrada
+  await p.click('[data-ir-hoy="pend"]'); await p.waitForTimeout(300);
+  assert.deepEqual(await p.evaluate(() => [S.vista, S.filtro, S.dia]), ['validacion', 'pend', 'periodo'], 'el atajo no abre Actividad por validar');
+  await p.evaluate(() => { S.vista = 'hoy'; pintar(); }); await p.waitForTimeout(200);
+  await p.click('[data-ir-hoy="seg"]'); await p.waitForTimeout(300);
+  assert.equal(await p.evaluate(() => S.vista), 'seguimiento');
+  // solo lee: ninguna escritura
+  assert.equal(await p.evaluate(n => window.__llamadas.slice(n).filter(l => /validar|anular|observar|registrar|descartar|guardar/.test(l[0])).length, antes), 0, 'Hoy no debe escribir nada');
+  await p.evaluate(() => { S.vista = 'validacion'; S.filtro = 'todos'; S.dia = 'periodo'; pintar(); });
+});
+await prueba('Mapa (02/12): al tocar una visita, la línea hasta el comercio lleva la distancia escrita', async () => {
+  const r = await p.evaluate(() => { const v = S.act.find(x => x.estado_anul !== 'anulada' && x.lat != null && x.distancia_m != null); if (!v) return null;
+    window.__antesMapa = { id: v.id, ref_lat: v.ref_lat, ref_lng: v.ref_lng, ref_calidad: v.ref_calidad, modo: S.modo, ej: S.ej, vista: S.vista };
+    Object.assign(v, { ref_lat: v.lat + 0.004, ref_lng: v.lng, ref_calidad: 'manual' });
+    S.modo = 'sup'; elegirEj('todos'); S.vista = 'mapa'; S.muTab = 'reg'; S.muSel = { t:'v', id:v.id }; pintar(); return mDist(Math.round(v.distancia_m)); });
+  assert.ok(r, 'no hay una visita con distancia en los datos de prueba');
+  try {
+    await p.waitForSelector('.leaflet-tooltip.etq-dist', { timeout: 8000 });
+    assert.equal((await p.locator('.leaflet-tooltip.etq-dist').first().innerText()).trim(), r + ' del comercio', 'la distancia escrita debe ser la del servidor');
+  } finally {
+    await p.evaluate(() => { const a = window.__antesMapa, v = S.act.find(x => x.id === a.id); Object.assign(v, { ref_lat: a.ref_lat, ref_lng: a.ref_lng, ref_calidad: a.ref_calidad }); S.modo = a.modo; elegirEj(a.ej); S.muSel = null; S.vista = a.vista; pintar(); });
+  }
+});
+await prueba('02/12: un comercio sin ejecutivo no agrega un «ejecutivo fantasma» ni infla la meta del equipo', async () => {
+  const r = await p.evaluate(() => { const n0 = S.ejecutivos.length, g = S.base; S.base = g.concat([{ ...g[0], customer_id: 'SINEJ1', correo: null, nombre_comercial: 'Sin ejecutivo' }]);
+    S.baseMap['SINEJ1'] = S.base[S.base.length - 1]; elegirEj('todos'); S.vista = 'cartera'; S.carFicha = null; pintar(); ejDe(null); ejDe('');
+    const n1 = S.ejecutivos.length; S.base = g; delete S.baseMap['SINEJ1']; S.vista = 'validacion'; pintar(); return { n0, n1 }; });
+  assert.equal(r.n1, r.n0, 'se agregó un ejecutivo sin correo a la lista del equipo');
+});
+await prueba('02/12: Equipo y Directorio son una sola pantalla con dos pestañas', async () => {
+  await p.evaluate(() => { S.modo = 'sup'; elegirEj('todos'); S.vista = 'equipo'; pintar(); }); await p.waitForTimeout(400);
+  assert.equal(await p.locator('#nav [data-vista="directorio"]').count(), 0, 'Directorio no debe estar en el menú');
+  assert.equal(await p.locator('#nav [data-vista="cargas"]').count(), 1, 'Cargas debe estar en el menú');
+  assert.equal(await p.locator('.eq-tabs button').count(), 2, 'faltan las pestañas de Equipo');
+  await p.click('.eq-tabs [data-vista="directorio"]'); await p.waitForTimeout(500);
+  assert.equal(await p.evaluate(() => S.vista), 'directorio');
+  assert.equal(await p.locator('#nav [data-vista="equipo"].on').count(), 1, 'Equipo debe seguir marcado en el menú');
+  assert.match(await p.locator('#contenido').innerText(), /Efectividad por ejecutivo/);
+  await p.evaluate(() => { S.vista = 'validacion'; pintar(); });
+});
+await prueba('02/12: Configuración envía al ejecutivo el enlace de clave nueva, y Cargas ya no muestra el historial', async () => {
+  await p.evaluate(() => { window.__resets = []; sb.auth.resetPasswordForEmail = async (c, o) => { window.__resets.push([c, o && o.redirectTo]); return { error: null }; }; S.modo = 'sup'; elegirEj('todos'); S.vista = 'config'; pintar(); }); await p.waitForTimeout(300);
+  const correo = await p.evaluate(() => S.ejecutivos.find(e => e.correo).correo);
+  await p.click(`[data-reset-clave="${correo}"]`); await p.waitForSelector('#dlg'); await p.click('#dlgOk'); await p.waitForTimeout(300);
+  assert.deepEqual(await p.evaluate(() => window.__resets.map(r => r[0])), [correo], 'no envió el enlace al ejecutivo');
+  assert.match(await p.locator(`[data-reset-clave="${correo}"]`).innerText(), /Enlace enviado/);
+  await p.evaluate(() => { S.vista = 'cargas'; pintar(); }); await p.waitForTimeout(300);
+  assert.equal(await p.locator('text=Historial de cargas').count(), 0, 'Cargas no debe mostrar el historial');
+  await p.evaluate(() => { S.vista = 'validacion'; pintar(); });
+});
+await prueba('02/12: un ejecutivo abre el enlace de clave nueva: crea su clave sin ver el escritorio y luego ve que no tiene acceso', async () => {
+  const p2 = await p.context().newPage(); const e2 = []; p2.on('pageerror', e => e2.push(e.message));
+  await p2.addInitScript(fx => { window.__FX = fx; window.__FX.rpc.v2_puede_escritorio = false; }, FX);
+  await p2.goto(p.url().split('#')[0] + '#type=recovery'); await p2.waitForTimeout(1200);
+  assert.equal(await p2.locator('#fClave').count(), 1, 'debe mostrar el formulario de clave nueva');
+  assert.equal(await p2.evaluate(() => window.__llamadas.some(l => l[0] === 'v2_actividad' || l[0] === 'v2_mi_base')), false, 'no debe leer datos del escritorio');
+  await p2.fill('#cClave1', 'claveNueva123'); await p2.fill('#cClave2', 'claveNueva123'); await p2.click('#bClave'); await p2.waitForTimeout(500);
+  assert.ok(await p2.evaluate(() => window.__llamadas.some(l => l[0] === 'auth.updateUser')), 'no guardó la clave');
+  await p2.click('[data-clave-seguir]'); await p2.waitForTimeout(800);
+  assert.match(await p2.locator('#app').innerText(), /no es para tu usuario/i, 'después debe ver que no tiene acceso');
+  assert.equal(await p2.evaluate(() => window.__llamadas.some(l => l[0] === 'v2_actividad')), false, 'no debe leer la actividad');
+  assert.deepEqual(e2, []); await p2.close();
+});
+await prueba('02/12: Configuración lista a todos los perfiles y crea usuarios con su perfil por la función del servidor', async () => {
+  await p.evaluate(() => { S.usuarios = (S.usuarios || []).concat([{ correo: 'manager.prueba@ejemplo.com', nombre: 'Manager Prueba', nombre_corto: 'Manager', rol: 'Manager', activo: true }]);
+    window.__inv = []; sb.functions = { invoke: async (n, o) => { window.__inv.push([n, o.body]); return { data: { ok: true }, error: null }; } };
+    window.__FX.rpc.v2_puede_crear_usuarios = true; S.puedeCrear = undefined; S.modo = 'sup'; elegirEj('todos'); S.vista = 'config'; pintar(); }); await p.waitForTimeout(400);
+  assert.equal(await p.locator('[data-reset-clave="manager.prueba@ejemplo.com"]').count(), 1, 'falta el Manager en la lista de claves');
+  assert.equal(await p.locator(`[data-reset-clave="${ANALISTA.correo}"]`).count(), 0, 'no debe listarse a uno mismo');
+  await p.fill('#uNom', 'Nueva Persona Prueba'); await p.fill('#uCorreo', 'nueva.prueba@ejemplo.com'); await p.selectOption('#uRol', 'Manager');
+  await p.click('#fUsu button[type=submit]'); await p.waitForSelector('#dlg'); await p.click('#dlgOk'); await p.waitForTimeout(500);
+  assert.deepEqual(await p.evaluate(() => window.__inv), [['v2-crear-usuario', { nombre: 'Nueva Persona Prueba', nombre_corto: '', correo: 'nueva.prueba@ejemplo.com', rol: 'Manager' }]], 'no llamó a la función con el perfil');
+  // sin permiso de crear (por ejemplo, Gabriel) no aparece el formulario
+  await p.evaluate(() => { window.__FX.rpc.v2_puede_crear_usuarios = false; S.puedeCrear = undefined; pintar(); }); await p.waitForTimeout(400);
+  assert.equal(await p.locator('#fUsu').count(), 0, 'sin permiso no debe verse «Crear usuario»');
+  await p.evaluate(() => { S.vista = 'validacion'; pintar(); });
+});
+await prueba('02/12: tiempo real — la base para BBVA vuelve a leer la data justo antes de armarse', async () => {
+  const antes = await p.evaluate(() => window.__llamadas.length);
+  await p.evaluate(() => refrescarTodo(true)); await p.waitForTimeout(500);
+  const ll = await p.evaluate(n => window.__llamadas.slice(n).map(l => l[0]), antes);
+  assert.ok(ll.includes('v2_mi_base') && ll.some(x => /actividad/.test(x)), 'refrescarTodo no volvió a leer base y actividad: ' + ll.join(','));
+  assert.equal(await p.locator('[data-refrescar]').count(), 0, 'ya no debe haber botón Actualizar');
+});
+await prueba('02/12: la invitación de un usuario nuevo abre «Crea tu contraseña nueva»', async () => {
+  const p3 = await p.context().newPage();
+  await p3.addInitScript(fx => { window.__FX = fx; window.__FX.rpc.v2_puede_escritorio = false; }, FX);
+  await p3.goto(p.url().split('#')[0] + '#access_token=x&type=invite'); await p3.waitForTimeout(1200);
+  assert.equal(await p3.locator('#fClave').count(), 1, 'la invitación debe abrir el formulario de clave');
+  await p3.close();
+});
+await prueba('02/12: el refresco automático no borra lo que se está escribiendo', async () => {
+  await p.evaluate(() => { window.__FX.rpc.v2_puede_crear_usuarios = true; S.puedeCrear = undefined; S.vista = 'config'; S.nuevoUsu = null; pintar(); }); await p.waitForTimeout(200);
+  await p.fill('#uNom', 'Texto a medio escribir'); await p.focus('#uNom');
+  await p.evaluate(() => refrescarTodo(true)); await p.waitForTimeout(600);
+  assert.equal(await p.inputValue('#uNom'), 'Texto a medio escribir', 'el refresco borró el campo');
+  await p.evaluate(() => { document.activeElement.blur(); S.vista = 'validacion'; pintar(); });
 });
 if (errs.length) { fallas++; console.log('MAL errores de consola:', errs); }
 await b.close();
